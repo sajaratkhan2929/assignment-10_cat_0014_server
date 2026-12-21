@@ -1,3 +1,4 @@
+import { toNodeHandler } from 'better-auth/node';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
@@ -5,6 +6,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import { getDbStatus } from './config/db.js';
 import { env } from './config/env.js';
+import { getAuth } from './lib/auth.js';
 import { globalErrorHandler, notFoundHandler } from './middlewares/errorHandler.js';
 
 export const createApp = () => {
@@ -28,7 +30,20 @@ export const createApp = () => {
     app.use(morgan('dev'));
   }
 
-  // Body & cookie parsers
+  // Mount Better Auth handler BEFORE express.json() so it can read the raw request body
+  app.all('/api/auth/*', (req, res, next) => {
+    if (getDbStatus() !== 'connected') {
+      res.status(503).json({
+        success: false,
+        message: 'Authentication service is unavailable because the database is not connected.',
+      });
+      return;
+    }
+    const handler = toNodeHandler(getAuth());
+    Promise.resolve(handler(req, res)).catch(next);
+  });
+
+  // Body & cookie parsers (for our Express REST API routes)
   app.use(express.json({ limit: '5mb' }));
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
