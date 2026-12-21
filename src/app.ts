@@ -8,6 +8,8 @@ import { getDbStatus } from './config/db.js';
 import { env } from './config/env.js';
 import { getAuth } from './lib/auth.js';
 import { globalErrorHandler, notFoundHandler } from './middlewares/errorHandler.js';
+import userRoutes from './routes/user.routes.js';
+import adminRoutes from './routes/admin.routes.js';
 
 export const createApp = () => {
   const app = express();
@@ -66,6 +68,10 @@ export const createApp = () => {
       timestamp: new Date().toISOString(),
     });
   });
+
+  // REST API routes
+  app.use('/api/users', userRoutes);
+  app.use('/api/admin', adminRoutes);
 
   // 404 and global error handlers (must stay last)
   app.use(notFoundHandler);

@@ -1,0 +1,151 @@
+import { Router } from 'express';
+import { requireAuth, requireRole } from '../middlewares/auth.js';
+import { WasteCategory } from '../models/wasteCategory.model.js';
+import { ServiceArea } from '../models/serviceArea.model.js';
+import { RecyclingCenter } from '../models/recyclingCenter.model.js';
+import { z } from 'zod';
+
+const router = Router();
+
+// --- Waste Categories ---
+
+const wasteCategorySchema = z.object({
+  name: z.string().min(2),
+  description: z.string(),
+  imageUrl: z.string().url(),
+  examples: z.array(z.string()),
+  pricePerKg: z.number().nonnegative(),
+  isActive: z.boolean().optional(),
+});
+
+router.post(
+  '/waste-categories',
+  requireAuth,
+  requireRole('ADMIN'),
+  async (req, res) => {
+    try {
+      const data = wasteCategorySchema.parse(req.body);
+      const category = await WasteCategory.create(data);
+      res.status(201).json({
+        success: true,
+        message: 'Waste category created successfully',
+        data: category,
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+);
+
+router.get('/waste-categories', async (req, res) => {
+  try {
+    const categories = await WasteCategory.find();
+    res.json({ success: true, data: categories });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.patch(
+  '/waste-categories/:id',
+  requireAuth,
+  requireRole('ADMIN'),
+  async (req, res) => {
+    try {
+      const data = wasteCategorySchema.partial().parse(req.body);
+      const category = await WasteCategory.findByIdAndUpdate(req.params.id, data, {
+        new: true,
+      });
+      if (!category) {
+        return res
+          .status(404)
+          .json({ success: false, message: 'Category not found' });
+      }
+      res.json({
+        success: true,
+        message: 'Waste category updated successfully',
+        data: category,
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+);
+
+// --- Service Areas ---
+
+const serviceAreaSchema = z.object({
+  name: z.string().min(2),
+  city: z.string(),
+  district: z.string(),
+  description: z.string(),
+  isActive: z.boolean().optional(),
+});
+
+router.post(
+  '/service-areas',
+  requireAuth,
+  requireRole('ADMIN'),
+  async (req, res) => {
+    try {
+      const data = serviceAreaSchema.parse(req.body);
+      const area = await ServiceArea.create(data);
+      res.status(201).json({
+        success: true,
+        message: 'Service area created successfully',
+        data: area,
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+);
+
+router.get('/service-areas', async (req, res) => {
+  try {
+    const areas = await ServiceArea.find();
+    res.json({ success: true, data: areas });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// --- Recycling Centers ---
+
+const recyclingCenterSchema = z.object({
+  name: z.string().min(2),
+  city: z.string(),
+  address: z.string(),
+  acceptedCategories: z.array(z.string()),
+  isActive: z.boolean().optional(),
+});
+
+router.post(
+  '/recycling-centers',
+  requireAuth,
+  requireRole('ADMIN'),
+  async (req, res) => {
+    try {
+      const data = recyclingCenterSchema.parse(req.body);
+      const center = await RecyclingCenter.create(data);
+      res.status(201).json({
+        success: true,
+        message: 'Recycling center created successfully',
+        data: center,
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+);
+
+router.get('/recycling-centers', async (req, res) => {
+  try {
+    const centers = await RecyclingCenter.find().populate('acceptedCategories');
+    res.json({ success: true, data: centers });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+export default router;
