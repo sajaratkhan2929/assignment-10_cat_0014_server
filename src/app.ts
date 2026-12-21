@@ -10,6 +10,8 @@ import { getAuth } from './lib/auth.js';
 import { globalErrorHandler, notFoundHandler } from './middlewares/errorHandler.js';
 import userRoutes from './routes/user.routes.js';
 import adminRoutes from './routes/admin.routes.js';
+import operatorRoutes from './routes/operator.routes.js';
+import requestRoutes from './routes/request.routes.js';
 
 export const createApp = () => {
   const app = express();
@@ -72,6 +74,8 @@ export const createApp = () => {
   // REST API routes
   app.use('/api/users', userRoutes);
   app.use('/api/admin', adminRoutes);
+  app.use('/api/operators', operatorRoutes);
+  app.use('/api/requests', requestRoutes);
 
   // 404 and global error handlers (must stay last)
   app.use(notFoundHandler);
