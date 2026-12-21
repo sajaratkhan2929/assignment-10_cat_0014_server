@@ -104,6 +104,37 @@ router.patch(
   }
 );
 
+// Delete operator (soft delete - deactivate instead of removing)
+router.delete(
+  '/operators/:id',
+  requireAuth,
+  requireRole('ADMIN'),
+  async (req, res) => {
+    try {
+      const operator = await User.findByIdAndUpdate(
+        req.params.id,
+        { isActive: false },
+        { new: true }
+      ).select('-password');
+
+      if (!operator) {
+        return res.status(404).json({
+          success: false,
+          message: 'Operator not found',
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'Operator deactivated',
+        data: operator,
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+);
+
 // Get all operators (for admin view)
 router.get(
   '/operators',
