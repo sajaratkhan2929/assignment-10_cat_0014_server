@@ -15,17 +15,17 @@ const categories = [
 const areas = ['Merul Badda', 'Gulshan', 'Dhanmondi'];
 
 const recyclingCenters = [
-  {
-    name: 'GreenLoop Demo Center — Gulshan',
-    city: 'Dhaka',
-    address: 'Gulshan, Dhaka',
-  },
-  {
-    name: 'GreenLoop Demo Center — Dhanmondi',
-    city: 'Dhaka',
-    address: 'Dhanmondi, Dhaka',
-  },
-];
+  'Gulshan',
+  'Dhanmondi',
+  'Badda',
+  'Uttora',
+  'Rampura',
+  'Bashabo',
+].map((area) => ({
+  name: `${area},Dhaka`,
+  city: 'Dhaka',
+  address: `${area},Dhaka`,
+}));
 
 const seedData = async () => {
   if (!(await connectDB())) throw new Error('MONGODB_URI is missing in .env');
