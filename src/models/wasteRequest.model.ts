@@ -40,6 +40,10 @@ const wasteRequestSchema = new Schema(
     paymentStatus: { type: String, enum: PAYMENT_STATUSES, default: 'UNPAID' },
     assignedOperator: { type: Schema.Types.ObjectId },
     rejectionReason: String,
+    confirmedDate: Date,
+    confirmedTimeSlot: String,
+    collectedAt: Date,
+    collectionNotes: String,
   },
   { timestamps: true },
 );

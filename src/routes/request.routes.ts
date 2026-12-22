@@ -102,6 +102,74 @@ router.get(
   }),
 );
 
+// Operator: only the requests assigned to them
+router.get(
+  '/assigned',
+  requireAuth,
+  requireRole('OPERATOR'),
+  catchAsync(async (req, res) => {
+    const requests = await WasteRequest.find({ assignedOperator: req.user!.id }).sort({ createdAt: -1 });
+    res.json({ success: true, data: requests });
+  }),
+);
+
+router.patch(
+  '/:id/schedule',
+  requireAuth,
+  requireRole('OPERATOR'),
+  catchAsync(async (req, res) => {
+    const id = objectId.parse(req.params.id);
+    const data = z
+      .object({ confirmedDate: z.coerce.date(), confirmedTimeSlot: z.string().min(1) })
+      .parse(req.body);
+    if (data.confirmedDate.toISOString().slice(0, 10) < new Date().toISOString().slice(0, 10)) {
+      throw new ApiError(400, 'Pickup date cannot be in the past');
+    }
+    const request = await WasteRequest.findOneAndUpdate(
+      { _id: id, assignedOperator: req.user!.id, status: { $in: ['APPROVED', 'SCHEDULED'] } },
+      { ...data, status: 'SCHEDULED' },
+      { new: true },
+    );
+    if (!request) throw new ApiError(400, 'This request cannot be scheduled');
+    res.json({ success: true, message: 'Pickup scheduled', data: request });
+  }),
+);
+
+// Record actual weights. The server alone calculates the final fee.
+router.patch(
+  '/:id/collect',
+  requireAuth,
+  requireRole('OPERATOR'),
+  catchAsync(async (req, res) => {
+    const id = objectId.parse(req.params.id);
+    const { weights, notes } = z
+      .object({ weights: z.record(z.number().min(0)), notes: z.string().max(500).optional() })
+      .parse(req.body);
+
+    const request = await WasteRequest.findOne({
+      _id: id,
+      assignedOperator: req.user!.id,
+      status: 'SCHEDULED',
+    });
+    if (!request) throw new ApiError(400, 'Schedule the pickup before recording collection');
+
+    let total = 0;
+    for (const item of request.items) {
+      const weight = weights[String(item.category)];
+      if (weight === undefined) throw new ApiError(400, `Enter the weight of ${item.categoryName}`);
+      item.actualWeight = weight;
+      total += weight * item.unitPrice;
+    }
+    request.finalFee = Math.round(total * 100) / 100;
+    request.collectionNotes = notes;
+    request.collectedAt = new Date();
+    request.status = 'AWAITING_PAYMENT';
+    await request.save();
+
+    res.json({ success: true, message: `Collection saved. Final fee: ৳${request.finalFee}`, data: request });
+  }),
+);
+
 // One request: Admin, its owner, or its assigned Operator
 router.get(
   '/:id',
