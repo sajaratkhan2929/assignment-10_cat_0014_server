@@ -53,4 +53,49 @@ router.get(
   }),
 );
 
+
+router.get(
+  '/operator',
+  requireAuth,
+  requireRole('OPERATOR'),
+  catchAsync(async (req, res) => {
+    const match = { assignedOperator: new mongoose.Types.ObjectId(req.user!.id) };
+    const [stats] = await WasteRequest.aggregate([
+      { $match: match },
+      {
+        $facet: {
+          statuses: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
+          categories: [
+            { $unwind: '$items' },
+            { $group: { _id: '$items.categoryName', weight: { $sum: { $ifNull: ['$items.actualWeight', 0] } } } },
+            { $sort: { weight: -1 } },
+          ],
+          totals: [
+            { $group: {
+              _id: null,
+              totalCollectedWeight: { $sum: { $sum: '$items.actualWeight' } },
+              totalRequests: { $sum: 1 },
+            } },
+          ],
+        },
+      },
+    ]);
+    const statuses = stats?.statuses ?? [];
+    const count = (status: string) => statuses.find((item: { _id: string; count: number }) => item._id === status)?.count ?? 0;
+    res.json({
+      success: true,
+      data: {
+        totalAssigned: stats?.totals?.[0]?.totalRequests ?? 0,
+        newAssigned: count('APPROVED'),
+        scheduled: count('SCHEDULED'),
+        collected: count('COLLECTED') + count('AWAITING_PAYMENT') + count('PAID'),
+        completed: count('COMPLETED'),
+        categories: stats?.categories ?? [],
+        totalCollectedWeight: stats?.totals?.[0]?.totalCollectedWeight ?? 0,
+        statuses,
+      },
+    });
+  }),
+);
+
 export default router;
