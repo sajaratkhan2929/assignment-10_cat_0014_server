@@ -165,10 +165,36 @@ router.patch(
     request.collectionNotes = notes;
     request.proofImageUrl = proofImageUrl;
     request.collectedAt = new Date();
-    request.status = 'AWAITING_PAYMENT';
+    request.status = 'COLLECTED';
     await request.save();
 
-    res.json({ success: true, message: `Collection saved. Final fee: ৳${request.finalFee}`, data: request });
+    res.json({ success: true, message: `Collection saved. Review the calculated final fee: ৳${request.finalFee}`, data: request });
+  }),
+);
+
+// Operator confirms the server-calculated final fee after collection.
+router.patch(
+  '/:id/confirm-fee',
+  requireAuth,
+  requireRole('OPERATOR'),
+  catchAsync(async (req, res) => {
+    const id = objectId.parse(req.params.id);
+    const request = await WasteRequest.findOne({
+      _id: id,
+      assignedOperator: req.user!.id,
+      status: 'COLLECTED',
+    });
+    if (!request || request.finalFee === undefined) {
+      throw new ApiError(400, 'Only a collected request with a calculated fee can be confirmed');
+    }
+    request.status = 'AWAITING_PAYMENT';
+    request.paymentStatus = 'UNPAID';
+    await request.save();
+    await Notification.create({
+      user: request.customer,
+      message: `Final collection fee for ${request.requestNumber} is ৳${request.finalFee}. You can now pay securely.`,
+    });
+    res.json({ success: true, message: 'Final fee confirmed. Customer can now pay.', data: request });
   }),
 );
 
