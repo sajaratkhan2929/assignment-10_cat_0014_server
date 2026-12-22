@@ -59,7 +59,7 @@ router.post(
     let data: any = null;
     let lastError = 'The AI provider did not return a response';
 
-    for (const model of models) {
+    for (const [index, model] of models.entries()) {
       try {
         const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: 'POST',
@@ -68,7 +68,8 @@ router.post(
             systemInstruction: { parts: [{ text: instructions }] },
             contents: messages.map((message) => ({ role: message.role, parts: [{ text: message.text }] })),
           }),
-          signal: AbortSignal.timeout(22_000),
+          // Keep the fast primary attempt short; allow the fallback a little longer.
+          signal: AbortSignal.timeout(index === 0 ? 8_000 : 10_000),
         });
 
         const result: any = await response.json().catch(() => ({}));
