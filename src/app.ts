@@ -12,6 +12,8 @@ import userRoutes from './routes/user.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import operatorRoutes from './routes/operator.routes.js';
 import requestRoutes from './routes/request.routes.js';
+import paymentRoutes from './routes/payment.routes.js';
+import publicRoutes from './routes/public.routes.js';
 
 export const createApp = () => {
   const app = express();
@@ -76,6 +78,8 @@ export const createApp = () => {
   app.use('/api/admin', adminRoutes);
   app.use('/api/operators', operatorRoutes);
   app.use('/api/requests', requestRoutes);
+  app.use('/api/payments', paymentRoutes);
+  app.use('/api/public', publicRoutes);
 
   // 404 and global error handlers (must stay last)
   app.use(notFoundHandler);

@@ -1,0 +1,174 @@
+import { randomBytes } from 'node:crypto';
+import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { env } from '../config/env.js';
+import { requireAuth, requireRole } from '../middlewares/auth.js';
+import { Payment } from '../models/payment.model.js';
+import { WasteRequest } from '../models/wasteRequest.model.js';
+import { ApiError } from '../utils/ApiError.js';
+import { catchAsync } from '../utils/catchAsync.js';
+
+const router = Router();
+const customerOnly = [requireAuth, requireRole('CUSTOMER')];
+
+const baseUrl = () =>
+  env.SSLCOMMERZ_IS_LIVE === 'true'
+    ? 'https://securepay.sslcommerz.com'
+    : 'https://sandbox.sslcommerz.com';
+
+const credentials = () => {
+  if (!env.SSLCOMMERZ_STORE_ID || !env.SSLCOMMERZ_STORE_PASSWORD) {
+    throw new ApiError(500, 'SSLCommerz store ID or password is missing in .env');
+  }
+  return { store_id: env.SSLCOMMERZ_STORE_ID, store_passwd: env.SSLCOMMERZ_STORE_PASSWORD };
+};
+
+// Trust only SSLCommerz's validation API, never the posted callback data
+const confirmPayment = async (body: Record<string, string>) => {
+  const { tran_id: tranId, val_id: valId } = z
+    .object({ tran_id: z.string(), val_id: z.string() })
+    .parse(body);
+  const payment = await Payment.findOne({ sessionId: tranId });
+  if (!payment) throw new ApiError(404, 'Payment not found');
+
+  const query = new URLSearchParams({ val_id: valId, format: 'json', ...credentials() });
+  const response = await fetch(`${baseUrl()}/validator/api/validationserverAPI.php?${query}`);
+  const result = (await response.json()) as Record<string, string>;
+
+  if (
+    !['VALID', 'VALIDATED'].includes(result.status) ||
+    result.tran_id !== tranId ||
+    result.currency_type !== 'BDT' ||
+    Math.abs(Number(result.currency_amount) - payment.amount) > 0.01
+  ) {
+    throw new ApiError(400, 'Payment could not be validated');
+  }
+
+  payment.status = 'PAID';
+  payment.transactionId = result.bank_tran_id || tranId;
+  payment.paidAt ??= new Date();
+  await payment.save();
+  await WasteRequest.updateOne(
+    { _id: payment.request, status: 'AWAITING_PAYMENT' },
+    { status: 'PAID', paymentStatus: 'PAID' },
+  );
+};
+
+const backToClient = (res: Response, result: string, tranId: unknown) => {
+  const query = new URLSearchParams({ result, tran_id: String(tranId ?? '') });
+  res.redirect(303, `${env.CLIENT_URL}/dashboard/payment?${query}`);
+};
+
+// SSLCommerz posts to these four routes, so they have no login check
+router.post(
+  '/success',
+  catchAsync(async (req, res) => {
+    try {
+      await confirmPayment(req.body);
+      backToClient(res, 'success', req.body.tran_id);
+    } catch (error) {
+      console.error('Payment validation failed:', error);
+      backToClient(res, 'unconfirmed', req.body.tran_id);
+    }
+  }),
+);
+
+router.post(
+  '/ipn',
+  catchAsync(async (req, res) => {
+    if (req.body.val_id) await confirmPayment(req.body);
+    res.json({ success: true });
+  }),
+);
+
+const markFailed = (result: 'failed' | 'cancelled') =>
+  catchAsync(async (req: Request, res: Response) => {
+    const tranId = z.string().parse(req.body.tran_id);
+    const payment = await Payment.findOneAndUpdate(
+      { sessionId: tranId, status: 'PENDING' },
+      { status: 'FAILED' },
+    );
+    if (payment) {
+      await WasteRequest.updateOne(
+        { _id: payment.request, status: 'AWAITING_PAYMENT' },
+        { paymentStatus: 'FAILED' },
+      );
+    }
+    backToClient(res, result, tranId);
+  });
+
+router.post('/fail', markFailed('failed'));
+router.post('/cancel', markFailed('cancelled'));
+
+router.post(
+  '/checkout/:requestId',
+  ...customerOnly,
+  catchAsync(async (req, res) => {
+    const requestId = z.string().regex(/^[a-f\d]{24}$/i).parse(req.params.requestId);
+    const request = await WasteRequest.findOne({ _id: requestId, customer: req.user!.id });
+    if (!request || request.status !== 'AWAITING_PAYMENT' || !request.finalFee) {
+      throw new ApiError(400, 'This request is not ready for payment');
+    }
+
+    // Reuse a recent payment page instead of opening a second one
+    const recent = await Payment.findOne({
+      request: request._id,
+      status: 'PENDING',
+      gatewayUrl: { $exists: true },
+      createdAt: { $gt: new Date(Date.now() - 30 * 60 * 1000) },
+    });
+    if (recent) return res.json({ success: true, url: recent.gatewayUrl });
+
+    const tranId = `GL${Date.now()}${randomBytes(4).toString('hex')}`;
+    const callback = `${env.SERVER_URL.replace(/\/$/, '')}/api/payments`;
+    const response = await fetch(`${baseUrl()}/gwprocess/v4/api.php`, {
+      method: 'POST',
+      body: new URLSearchParams({
+        ...credentials(),
+        total_amount: request.finalFee.toFixed(2),
+        currency: 'BDT',
+        tran_id: tranId,
+        success_url: `${callback}/success`,
+        fail_url: `${callback}/fail`,
+        cancel_url: `${callback}/cancel`,
+        ipn_url: `${callback}/ipn`,
+        cus_name: request.customerName,
+        cus_email: request.customerEmail,
+        cus_phone: request.customerPhone || '01700000000',
+        cus_add1: request.pickupAddress,
+        cus_city: 'Dhaka',
+        cus_country: 'Bangladesh',
+        shipping_method: 'NO',
+        product_name: `Waste collection ${request.requestNumber}`,
+        product_category: 'Service',
+        product_profile: 'non-physical-goods',
+      }),
+    });
+    const session = (await response.json()) as Record<string, string>;
+    if (session.status !== 'SUCCESS' || !session.GatewayPageURL) {
+      throw new ApiError(502, session.failedreason || 'SSLCommerz did not start the payment');
+    }
+
+    await Payment.create({
+      request: request._id,
+      requestNumber: request.requestNumber,
+      customer: req.user!.id,
+      sessionId: tranId,
+      gatewayUrl: session.GatewayPageURL,
+      amount: request.finalFee,
+    });
+    await WasteRequest.updateOne({ _id: request._id }, { paymentStatus: 'PENDING' });
+    res.json({ success: true, url: session.GatewayPageURL });
+  }),
+);
+
+router.get(
+  '/me',
+  ...customerOnly,
+  catchAsync(async (req, res) => {
+    const payments = await Payment.find({ customer: req.user!.id }).sort({ createdAt: -1 });
+    res.json({ success: true, data: payments });
+  }),
+);
+
+export default router;
