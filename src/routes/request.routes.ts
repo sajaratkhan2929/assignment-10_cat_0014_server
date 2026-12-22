@@ -170,6 +170,34 @@ router.patch(
   }),
 );
 
+// Record the recycling outcome and complete a paid request
+router.patch(
+  '/:id/complete',
+  requireAuth,
+  requireRole('OPERATOR'),
+  catchAsync(async (req, res) => {
+    const id = objectId.parse(req.params.id);
+    const recycling = z
+      .object({
+        centerName: z.string().trim().min(2).max(100),
+        recycledWeight: z.number().min(0),
+        notes: z.string().max(500).optional(),
+      })
+      .parse(req.body);
+
+    const request = await WasteRequest.findOne({ _id: id, assignedOperator: req.user!.id, status: 'PAID' });
+    if (!request) throw new ApiError(400, 'Only a paid request can be completed');
+
+    const collected = request.items.reduce((sum, item) => sum + (item.actualWeight ?? 0), 0);
+    if (recycling.recycledWeight > collected + 0.001) {
+      throw new ApiError(400, `Recycled weight cannot be more than ${collected.toFixed(1)} kg`);
+    }
+    request.set({ recycling, status: 'COMPLETED', completedAt: new Date() });
+    await request.save();
+    res.json({ success: true, message: 'Request completed', data: request });
+  }),
+);
+
 // One request: Admin, its owner, or its assigned Operator
 router.get(
   '/:id',

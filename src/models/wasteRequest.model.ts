@@ -44,6 +44,12 @@ const wasteRequestSchema = new Schema(
     confirmedTimeSlot: String,
     collectedAt: Date,
     collectionNotes: String,
+    recycling: {
+      centerName: String,
+      recycledWeight: { type: Number, min: 0 },
+      notes: String,
+    },
+    completedAt: Date,
   },
   { timestamps: true },
 );
