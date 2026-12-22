@@ -26,6 +26,19 @@ const createAuthInstance = () => {
     baseURL: env.BETTER_AUTH_URL,
     trustedOrigins: [env.CLIENT_URL],
     database: mongodbAdapter(db, { client }),
+    // The frontend and auth API use different Vercel origins. Allow the
+    // short-lived OAuth state cookie to be set and returned across that flow
+    // without weakening the SameSite policy of session cookies.
+    advanced: {
+      cookies: {
+        state: {
+          attributes: {
+            sameSite: 'none',
+            secure: true,
+          },
+        },
+      },
+    },
     // Email registration needs a phone number
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
