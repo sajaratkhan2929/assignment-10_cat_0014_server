@@ -10,7 +10,7 @@ router.get(
   '/home',
   catchAsync(async (_req, res) => {
     const [categories, areas] = await Promise.all([
-      WasteCategory.find({ isActive: true }).select('name description pricePerKg').sort({ name: 1 }),
+      WasteCategory.find({ isActive: true }).select('name description imageUrl examples pricePerKg').sort({ name: 1 }),
       ServiceArea.find({ isActive: true }).select('name city').sort({ name: 1 }),
     ]);
     res.json({ success: true, data: { categories, areas } });
