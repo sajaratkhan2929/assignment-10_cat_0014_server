@@ -38,6 +38,59 @@ router.get(
                 },
               },
             ],
+            areas: [
+              {
+                $lookup: {
+                  from: 'serviceareas',
+                  localField: 'serviceArea',
+                  foreignField: '_id',
+                  as: 'area',
+                },
+              },
+              { $unwind: { path: '$area', preserveNullAndEmptyArrays: true } },
+              {
+                $group: {
+                  _id: { $ifNull: ['$area.name', 'Unknown area'] },
+                  requests: { $sum: 1 },
+                  completed: { $sum: { $cond: [{ $eq: ['$status', 'COMPLETED'] }, 1, 0] } },
+                  collectedWeight: {
+                    $sum: {
+                      $cond: [
+                        { $eq: ['$status', 'COMPLETED'] },
+                        { $sum: { $map: { input: '$items', as: 'item', in: { $ifNull: ['$item.actualWeight', 0] } } } },
+                        0,
+                      ],
+                    },
+                  },
+                },
+              },
+              { $sort: { requests: -1, _id: 1 } },
+            ],
+            centers: [
+              { $unwind: '$items' },
+              { $match: { 'items.centerName': { $exists: true, $ne: '' } } },
+              {
+                $group: {
+                  _id: '$items.centerName',
+                  requestIds: { $addToSet: '$_id' },
+                  categoriesProcessed: { $sum: 1 },
+                  collectedWeight: { $sum: { $ifNull: ['$items.actualWeight', 0] } },
+                  recycledWeight: { $sum: { $ifNull: ['$items.recyclableWeight', 0] } },
+                  nonRecyclableWeight: { $sum: { $ifNull: ['$items.nonRecyclableWeight', 0] } },
+                },
+              },
+              {
+                $project: {
+                  _id: 1,
+                  requests: { $size: '$requestIds' },
+                  categoriesProcessed: 1,
+                  collectedWeight: 1,
+                  recycledWeight: 1,
+                  nonRecyclableWeight: 1,
+                },
+              },
+              { $sort: { recycledWeight: -1, _id: 1 } },
+            ],
           },
         },
       ]),
