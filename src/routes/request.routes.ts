@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth } from '../middlewares/auth.js';
+import { requireAuth, requireRole } from '../middlewares/auth.js';
 import { WasteRequest } from '../models/wasteRequest.model.js';
 import { User } from '../models/user.model.js';
 import { z } from 'zod';
@@ -15,7 +15,7 @@ const wasteRequestSchema = z.object({
 });
 
 router.post(
-  '/requests',
+  '/',
   requireAuth,
   async (req, res) => {
     try {
@@ -45,7 +45,7 @@ router.post(
 
 // Get my requests (customer)
 router.get(
-  '/requests/me',
+  '/me',
   requireAuth,
   async (req, res) => {
     try {
@@ -65,7 +65,7 @@ router.get(
 
 // Get request by ID (for all roles)
 router.get(
-  '/requests/:id',
+  '/:id',
   requireAuth,
   async (req, res) => {
     try {
@@ -107,8 +107,8 @@ router.get(
 
 // Get all requests (admin + operator)
 router.get(
-  '/requests',
-  requireAuth,
+  '/',
+  requireAuth, requireRole('ADMIN'),
   async (req, res) => {
     try {
       const requests = await WasteRequest.find()
@@ -125,8 +125,8 @@ router.get(
 
 // Update request status (operator/admin)
 router.patch(
-  '/requests/:id',
-  requireAuth,
+  '/:id',
+  requireAuth, requireRole('ADMIN'),
   async (req, res) => {
     try {
       const { status } = z
