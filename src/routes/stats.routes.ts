@@ -71,12 +71,15 @@ router.get(
             { $sort: { weight: -1 } },
           ],
           totals: [
-            { $group: {
-              _id: null,
-              totalCollectedWeight: { $sum: { $sum: '$items.actualWeight' } },
-              totalRequests: { $sum: 1 },
-            } },
+            { $unwind: '$items' },
+            {
+              $group: {
+                _id: null,
+                totalCollectedWeight: { $sum: { $ifNull: ['$items.actualWeight', 0] } },
+              },
+            },
           ],
+          requestCount: [{ $count: 'total' }],
         },
       },
     ]);
@@ -85,10 +88,10 @@ router.get(
     res.json({
       success: true,
       data: {
-        totalAssigned: stats?.totals?.[0]?.totalRequests ?? 0,
+        totalAssigned: stats?.requestCount?.[0]?.total ?? 0,
         newAssigned: count('APPROVED'),
         scheduled: count('SCHEDULED'),
-        collected: count('COLLECTED') + count('AWAITING_PAYMENT') + count('PAID'),
+        collected: count('COLLECTED') + count('AWAITING_PAYMENT') + count('PAID') + count('COMPLETED'),
         completed: count('COMPLETED'),
         categories: stats?.categories ?? [],
         totalCollectedWeight: stats?.totals?.[0]?.totalCollectedWeight ?? 0,
