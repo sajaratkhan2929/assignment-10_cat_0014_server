@@ -4,6 +4,7 @@ import { ObjectId } from 'mongodb';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
+import { Notification } from '../models/notification.model.js';
 import { ServiceArea } from '../models/serviceArea.model.js';
 import { WasteCategory } from '../models/wasteCategory.model.js';
 import { WasteRequest } from '../models/wasteRequest.model.js';
@@ -142,8 +143,8 @@ router.patch(
   requireRole('OPERATOR'),
   catchAsync(async (req, res) => {
     const id = objectId.parse(req.params.id);
-    const { weights, notes } = z
-      .object({ weights: z.record(z.number().min(0)), notes: z.string().max(500).optional() })
+    const { weights, notes, proofImageUrl } = z
+      .object({ weights: z.record(z.number().min(0)), notes: z.string().max(500).optional(), proofImageUrl: z.string().url().optional() })
       .parse(req.body);
 
     const request = await WasteRequest.findOne({
@@ -162,6 +163,7 @@ router.patch(
     }
     request.finalFee = Math.round(total * 100) / 100;
     request.collectionNotes = notes;
+    request.proofImageUrl = proofImageUrl;
     request.collectedAt = new Date();
     request.status = 'AWAITING_PAYMENT';
     await request.save();
@@ -300,6 +302,10 @@ router.patch(
       { new: true },
     );
     if (!request) throw new ApiError(400, 'This request cannot be approved now');
+    await Notification.insertMany([
+      { user: request.customer, message: `Your request ${request.requestNumber} was approved` },
+      { user: operatorId, message: `You were assigned request ${request.requestNumber}` },
+    ]);
     res.json({ success: true, message: 'Request approved', data: request });
   }),
 );
@@ -317,7 +323,19 @@ router.patch(
       { new: true },
     );
     if (!request) throw new ApiError(400, 'This request cannot be rejected now');
+    await Notification.create({ user: request.customer, message: `Your request ${request.requestNumber} was rejected: ${reason}` });
     res.json({ success: true, message: 'Request rejected', data: request });
+  }),
+);
+
+// Each user sees only their own notifications, and opening the list marks them read
+router.get(
+  '/notifications/me',
+  requireAuth,
+  catchAsync(async (req, res) => {
+    const list = await Notification.find({ user: req.user!.id }).sort({ createdAt: -1 }).limit(50);
+    await Notification.updateMany({ user: req.user!.id, isRead: false }, { isRead: true });
+    res.json({ success: true, data: list });
   }),
 );
 

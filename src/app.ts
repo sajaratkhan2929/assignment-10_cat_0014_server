@@ -14,6 +14,8 @@ import operatorRoutes from './routes/operator.routes.js';
 import requestRoutes from './routes/request.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import uploadRoutes from './routes/upload.routes.js';
+import aiRoutes from './routes/ai.routes.js';
 import statsRoutes from './routes/stats.routes.js';
 
 export const createApp = () => {
@@ -82,6 +84,8 @@ export const createApp = () => {
   app.use('/api/payments', paymentRoutes);
   app.use('/api/public', publicRoutes);
   app.use('/api/stats', statsRoutes);
+  app.use('/api/ai', aiRoutes);
+  app.use('/api/uploads', uploadRoutes);
 
   // 404 and global error handlers (must stay last)
   app.use(notFoundHandler);

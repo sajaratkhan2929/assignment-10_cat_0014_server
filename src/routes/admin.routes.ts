@@ -1,3 +1,4 @@
+import { WasteRequest } from '../models/wasteRequest.model.js';
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
 import { WasteCategory } from '../models/wasteCategory.model.js';
@@ -147,5 +148,32 @@ router.get('/recycling-centers', async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 });
+
+router.patch('/service-areas/:id', requireAuth, requireRole('ADMIN'), async (req, res) => {
+  try {
+    const area = await ServiceArea.findByIdAndUpdate(req.params.id, serviceAreaSchema.partial().parse(req.body), { new: true });
+    if (!area) return res.status(404).json({ success: false, message: 'Area not found' });
+    res.json({ success: true, message: 'Area updated', data: area });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+// Unused records are deleted. Records already used by a request are only deactivated.
+const removeOrDeactivate = (model: any, usedIn: string) => async (req: any, res: any) => {
+  try {
+    const { id } = req.params;
+    if (await WasteRequest.exists({ [usedIn]: id })) {
+      await model.findByIdAndUpdate(id, { isActive: false });
+      return res.json({ success: true, message: 'In use, so it was deactivated' });
+    }
+    await model.findByIdAndDelete(id);
+    res.json({ success: true, message: 'Deleted' });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+router.delete('/waste-categories/:id', requireAuth, requireRole('ADMIN'), removeOrDeactivate(WasteCategory, 'items.category'));
+router.delete('/service-areas/:id', requireAuth, requireRole('ADMIN'), removeOrDeactivate(ServiceArea, 'serviceArea'));
 
 export default router;

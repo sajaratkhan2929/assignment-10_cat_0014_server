@@ -48,6 +48,16 @@ router.get(
 );
 
 router.patch(
+  '/:id',
+  catchAsync(async (req, res) => {
+    const data = createSchema.pick({ name: true, phone: true }).parse(req.body);
+    const result = await users().updateOne({ _id: toId(req.params.id), role: 'OPERATOR' }, { $set: data });
+    if (!result.matchedCount) throw new ApiError(404, 'Operator not found');
+    res.json({ success: true, message: 'Operator updated' });
+  }),
+);
+
+router.patch(
   '/:id/status',
   catchAsync(async (req, res) => {
     const { isActive } = z.object({ isActive: z.boolean() }).parse(req.body);

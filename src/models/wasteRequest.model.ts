@@ -49,6 +49,7 @@ const wasteRequestSchema = new Schema(
     confirmedTimeSlot: String,
     collectedAt: Date,
     collectionNotes: String,
+    proofImageUrl: String,
     recycling: {
       centerName: String,
       recycledWeight: { type: Number, min: 0 },
