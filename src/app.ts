@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { toNodeHandler } from 'better-auth/node';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -41,7 +42,7 @@ export const createApp = () => {
 
   // Mount Better Auth handler BEFORE express.json() so it can read the raw request body
   app.all('/api/auth/*', (req, res, next) => {
-    if (getDbStatus() !== 'connected') {
+    if (!mongoose.connection.db) {
       res.status(503).json({
         success: false,
         message: 'Authentication service is unavailable because the database is not connected.',
