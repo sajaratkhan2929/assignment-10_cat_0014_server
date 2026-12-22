@@ -1,0 +1,56 @@
+import { Router } from 'express';
+import mongoose from 'mongoose';
+import { requireAuth, requireRole } from '../middlewares/auth.js';
+import { Payment } from '../models/payment.model.js';
+import { WasteRequest } from '../models/wasteRequest.model.js';
+import { catchAsync } from '../utils/catchAsync.js';
+
+const router = Router();
+
+const month = (field: string) => ({ $dateToString: { format: '%Y-%m', date: field, timezone: 'Asia/Dhaka' } });
+
+router.get(
+  '/admin',
+  requireAuth,
+  requireRole('ADMIN'),
+  catchAsync(async (_req, res) => {
+    const users = mongoose.connection.getClient().db().collection('user');
+    const [customers, operators, requests, revenue, recent] = await Promise.all([
+      users.countDocuments({ role: 'CUSTOMER' }),
+      users.countDocuments({ role: 'OPERATOR' }),
+      WasteRequest.aggregate([
+        {
+          $facet: {
+            statuses: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
+            monthly: [{ $group: { _id: month('$createdAt'), count: { $sum: 1 } } }, { $sort: { _id: 1 } }],
+            categories: [
+              { $unwind: '$items' },
+              { $group: { _id: '$items.categoryName', weight: { $sum: { $ifNull: ['$items.actualWeight', 0] } } } },
+              { $sort: { weight: -1 } },
+            ],
+            recycling: [
+              { $match: { status: 'COMPLETED' } },
+              {
+                $group: {
+                  _id: null,
+                  collected: { $sum: { $sum: '$items.actualWeight' } },
+                  recycled: { $sum: { $ifNull: ['$recycling.recycledWeight', 0] } },
+                },
+              },
+            ],
+          },
+        },
+      ]),
+      Payment.aggregate([
+        { $match: { status: 'PAID' } },
+        { $group: { _id: month('$paidAt'), amount: { $sum: '$amount' } } },
+        { $sort: { _id: 1 } },
+      ]),
+      WasteRequest.find().sort({ createdAt: -1 }).limit(5)
+        .select('requestNumber customerName status estimatedFee finalFee'),
+    ]);
+    res.json({ success: true, data: { customers, operators, ...requests[0], revenue, recent } });
+  }),
+);
+
+export default router;

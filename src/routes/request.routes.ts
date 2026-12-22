@@ -170,29 +170,59 @@ router.patch(
   }),
 );
 
-// Record the recycling outcome and complete a paid request
+// Record how one collected category was processed
+router.patch(
+  '/:id/recycle',
+  requireAuth,
+  requireRole('OPERATOR'),
+  catchAsync(async (req, res) => {
+    const id = objectId.parse(req.params.id);
+    const data = z
+      .object({
+        category: objectId,
+        recyclableWeight: z.number().min(0),
+        nonRecyclableWeight: z.number().min(0),
+        centerName: z.string().max(100).optional(),
+        notes: z.string().max(500).optional(),
+      })
+      .parse(req.body);
+
+    const request = await WasteRequest.findOne({ _id: id, assignedOperator: req.user!.id, status: 'PAID' });
+    if (!request) throw new ApiError(400, 'Only a paid request can be processed');
+    const item = request.items.find((i) => String(i.category) === data.category);
+    if (!item) throw new ApiError(404, 'Category not found in this request');
+
+    const actual = item.actualWeight ?? 0;
+    if (Math.abs(data.recyclableWeight + data.nonRecyclableWeight - actual) > 0.001) {
+      throw new ApiError(400, `Recyclable and non-recyclable weight must add up to ${actual} kg`);
+    }
+    item.set({
+      recyclableWeight: data.recyclableWeight,
+      nonRecyclableWeight: data.nonRecyclableWeight,
+      centerName: data.centerName,
+      processingNotes: data.notes,
+      processingStatus: 'PROCESSED',
+    });
+    await request.save();
+    res.json({ success: true, message: `${item.categoryName} processed`, data: request });
+  }),
+);
+
+// Complete a paid request once every category is processed
 router.patch(
   '/:id/complete',
   requireAuth,
   requireRole('OPERATOR'),
   catchAsync(async (req, res) => {
     const id = objectId.parse(req.params.id);
-    const recycling = z
-      .object({
-        centerName: z.string().trim().min(2).max(100),
-        recycledWeight: z.number().min(0),
-        notes: z.string().max(500).optional(),
-      })
-      .parse(req.body);
-
     const request = await WasteRequest.findOne({ _id: id, assignedOperator: req.user!.id, status: 'PAID' });
     if (!request) throw new ApiError(400, 'Only a paid request can be completed');
-
-    const collected = request.items.reduce((sum, item) => sum + (item.actualWeight ?? 0), 0);
-    if (recycling.recycledWeight > collected + 0.001) {
-      throw new ApiError(400, `Recycled weight cannot be more than ${collected.toFixed(1)} kg`);
+    if (request.items.some((i) => i.processingStatus !== 'PROCESSED')) {
+      throw new ApiError(400, 'Process every waste category first');
     }
-    request.set({ recycling, status: 'COMPLETED', completedAt: new Date() });
+    const recycledWeight = request.items.reduce((sum, i) => sum + (i.recyclableWeight ?? 0), 0);
+    const centerName = [...new Set(request.items.map((i) => i.centerName).filter(Boolean))].join(', ');
+    request.set({ recycling: { centerName, recycledWeight }, status: 'COMPLETED', completedAt: new Date() });
     await request.save();
     res.json({ success: true, message: 'Request completed', data: request });
   }),
@@ -214,7 +244,35 @@ router.get(
       String(request.assignedOperator) === user.id;
     if (!allowed) throw new ApiError(403, 'Access denied');
 
-    res.json({ success: true, data: request });
+    const operator = request.assignedOperator
+      ? await mongoose.connection
+          .getClient()
+          .db()
+          .collection('user')
+          .findOne(
+            { _id: new ObjectId(String(request.assignedOperator)) },
+            { projection: { _id: 0, name: 1, email: 1, phone: 1 } },
+          )
+      : null;
+
+    res.json({ success: true, data: { ...request.toObject(), operator } });
+  }),
+);
+
+// Customer cancels their own request before collection starts
+router.patch(
+  '/:id/cancel',
+  requireAuth,
+  requireRole('CUSTOMER'),
+  catchAsync(async (req, res) => {
+    const id = objectId.parse(req.params.id);
+    const request = await WasteRequest.findOneAndUpdate(
+      { _id: id, customer: req.user!.id, status: { $in: ['REQUESTED', 'APPROVED', 'SCHEDULED'] } },
+      { status: 'CANCELLED' },
+      { new: true },
+    );
+    if (!request) throw new ApiError(400, 'This request cannot be cancelled now');
+    res.json({ success: true, message: 'Request cancelled', data: request });
   }),
 );
 
