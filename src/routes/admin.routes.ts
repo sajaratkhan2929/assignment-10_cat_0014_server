@@ -38,7 +38,7 @@ router.post(
   }
 );
 
-router.get('/waste-categories', async (req, res) => {
+router.get('/waste-categories', requireAuth, async (req, res) => {
   try {
     const categories = await WasteCategory.find();
     res.json({ success: true, data: categories });
@@ -102,7 +102,7 @@ router.post(
   }
 );
 
-router.get('/service-areas', async (req, res) => {
+router.get('/service-areas', requireAuth, async (req, res) => {
   try {
     const areas = await ServiceArea.find();
     res.json({ success: true, data: areas });
@@ -140,7 +140,7 @@ router.post(
   }
 );
 
-router.get('/recycling-centers', async (req, res) => {
+router.get('/recycling-centers', requireAuth, async (req, res) => {
   try {
     const centers = await RecyclingCenter.find().populate('acceptedCategories');
     res.json({ success: true, data: centers });

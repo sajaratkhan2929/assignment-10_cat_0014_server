@@ -1,6 +1,7 @@
 import { betterAuth } from 'better-auth';
 import { mongodbAdapter } from 'better-auth/adapters/mongodb';
 import { jwt } from 'better-auth/plugins';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 
@@ -25,6 +26,14 @@ const createAuthInstance = () => {
     baseURL: env.BETTER_AUTH_URL,
     trustedOrigins: [env.CLIENT_URL],
     database: mongodbAdapter(db, { client }),
+    // Email registration needs a phone number
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === '/sign-up/email' && String(ctx.body?.phone ?? '').trim().length < 8) {
+          throw new APIError('BAD_REQUEST', { message: 'A valid phone number is required' });
+        }
+      }),
+    },
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
