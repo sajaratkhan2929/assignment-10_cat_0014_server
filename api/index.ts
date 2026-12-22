@@ -1,19 +1,50 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
 import { connectDB } from '../src/config/db.js';
 
 const app = createApp();
 let ready: Promise<boolean> | undefined;
 
-// Vercel has no app.listen: it calls this function for each request
-export default async function handler(req: IncomingMessage, res: ServerResponse) {
+async function ensureDatabaseConnection(): Promise<boolean> {
+  if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+    return true;
+  }
+
+  if (ready) {
+    return ready;
+  }
+
+  if (mongoose.connection.readyState === 2) {
+    return mongoose.connection.asPromise().then(() => Boolean(mongoose.connection.db));
+  }
+
+  ready = connectDB().finally(() => {
+    ready = undefined;
+  });
+
+  return ready;
+}
+
+// Vercel has no app.listen: it calls this function for each request.
+export default async function handler(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
   try {
-    await (ready ??= connectDB());
-  } catch {
-    ready = undefined; // try again on the next request
+    const connected = await ensureDatabaseConnection();
+
+    if (!connected || !mongoose.connection.db) {
+      res.statusCode = 503;
+      res.end('Database connection unavailable');
+      return;
+    }
+  } catch (error) {
+    console.error('[DB] Connection failed:', error);
     res.statusCode = 503;
     res.end('Database connection failed');
     return;
   }
+
   app(req, res);
 }
