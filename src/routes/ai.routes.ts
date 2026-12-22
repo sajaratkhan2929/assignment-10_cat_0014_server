@@ -52,21 +52,40 @@ router.post(
       `Active service areas: ${serviceAreas}`,
     ].join('\n');
 
-    const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: instructions }] },
-        contents: messages.map((message) => ({ role: message.role, parts: [{ text: message.text }] })),
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
+    const primaryModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+    const models = [...new Set([primaryModel, 'gemini-3.5-flash-lite'])];
+    let data: any = null;
+    let lastError = 'The AI provider did not return a response';
 
-    const data: any = await response.json();
-    if (!response.ok) {
-      console.error('Gemini error:', response.status, data?.error?.message);
-      throw new ApiError(502, 'The AI assistant could not answer. Please try again.');
+    for (const model of models) {
+      try {
+        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: instructions }] },
+            contents: messages.map((message) => ({ role: message.role, parts: [{ text: message.text }] })),
+          }),
+          signal: AbortSignal.timeout(22_000),
+        });
+
+        const result: any = await response.json().catch(() => ({}));
+        if (response.ok) {
+          data = result;
+          break;
+        }
+
+        lastError = result?.error?.message || `Gemini returned HTTP ${response.status}`;
+        console.error(`Gemini model ${model} error:`, response.status, lastError);
+        if (![429, 500, 502, 503, 504].includes(response.status)) break;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : 'Unknown Gemini request error';
+        console.error(`Gemini model ${model} request failed:`, lastError);
+      }
+    }
+
+    if (!data) {
+      throw new ApiError(503, 'The AI assistant is temporarily busy. Please try again in a moment.');
     }
 
     const reply = (data.candidates?.[0]?.content?.parts ?? [])
