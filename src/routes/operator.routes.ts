@@ -1,156 +1,83 @@
 import { Router } from 'express';
-import { requireAuth, requireRole } from '../middlewares/auth.js';
-import { User } from '../models/user.model.js';
+import { ObjectId } from 'mongodb';
+import mongoose from 'mongoose';
 import { z } from 'zod';
+import { getAuth } from '../lib/auth.js';
+import { requireAuth, requireRole } from '../middlewares/auth.js';
+import { WasteRequest } from '../models/wasteRequest.model.js';
+import { ApiError } from '../utils/ApiError.js';
+import { catchAsync } from '../utils/catchAsync.js';
 
 const router = Router();
+router.use(requireAuth, requireRole('ADMIN'));
 
-const operatorSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email(),
+// Better Auth keeps every account in the "user" collection
+const users = () => mongoose.connection.getClient().db().collection('user');
+const toId = (id: string) => {
+  if (!/^[a-f\d]{24}$/i.test(id)) throw new ApiError(400, 'Invalid ID');
+  return new ObjectId(id);
+};
+
+const createSchema = z.object({
+  name: z.string().trim().min(2),
+  email: z.string().trim().toLowerCase().email(),
   phone: z.string().min(8),
+  password: z.string().min(8),
 });
 
 router.post(
-  '/operators',
-  requireAuth,
-  requireRole('ADMIN'),
-  async (req, res) => {
-    try {
-      const data = operatorSchema.parse(req.body);
-      // Check if user with this email already exists
-      const existingUser = await User.findOne({ email: data.email });
-      if (existingUser) {
-        return res.status(400).json({
-          success: false,
-          message: 'User with this email already exists',
-        });
-      }
-      // Create user with role OPERATOR
-      const user = await User.create({
-        ...data,
-        role: 'OPERATOR',
-        isActive: true,
-      });
-      res.status(201).json({
-        success: true,
-        message: 'Operator created successfully',
-        data: user,
-      });
-    } catch (error: any) {
-      res.status(400).json({ success: false, message: error.message });
+  '/',
+  catchAsync(async (req, res) => {
+    const { name, email, phone, password } = createSchema.parse(req.body);
+    if (await users().findOne({ email })) {
+      throw new ApiError(400, 'A user with this email already exists');
     }
-  }
+    // Better Auth hashes the temporary password, so the Operator can log in
+    await getAuth().api.signUpEmail({ body: { name, email, password, phone } });
+    await users().updateOne({ email }, { $set: { role: 'OPERATOR', isActive: true } });
+    res.status(201).json({ success: true, message: 'Operator created' });
+  }),
 );
 
-// Get operator by ID (for admin/operator view)
 router.get(
-  '/operators/:id',
-  requireAuth,
-  requireRole('ADMIN'),
-  async (req, res) => {
-    try {
-      const operator = await User.findById(req.params.id).select('-password');
-      if (!operator) {
-        return res.status(404).json({
-          success: false,
-          message: 'Operator not found',
-        });
-      }
-      res.json({
-        success: true,
-        data: operator,
-      });
-    } catch (error: any) {
-      res.status(500).json({ success: false, message: error.message });
-    }
-  }
+  '/',
+  catchAsync(async (_req, res) => {
+    const operators = await users().find({ role: 'OPERATOR' }).toArray();
+    res.json({ success: true, data: operators });
+  }),
 );
 
-// Toggle operator status (activate/deactivate)
 router.patch(
-  '/operators/:id/status',
-  requireAuth,
-  requireRole('ADMIN'),
-  async (req, res) => {
-    try {
-      const { isActive } = z
-        .object({
-          isActive: z.boolean(),
-        })
-        .parse(req.body);
-
-      const operator = await User.findByIdAndUpdate(
-        req.params.id,
-        { isActive },
-        { new: true }
-      ).select('-password');
-
-      if (!operator) {
-        return res.status(404).json({
-          success: false,
-          message: 'Operator not found',
-        });
-      }
-
-      res.json({
-        success: true,
-        message: isActive ? 'Operator activated' : 'Operator deactivated',
-        data: operator,
-      });
-    } catch (error: any) {
-      res.status(400).json({ success: false, message: error.message });
-    }
-  }
+  '/:id/status',
+  catchAsync(async (req, res) => {
+    const { isActive } = z.object({ isActive: z.boolean() }).parse(req.body);
+    const result = await users().updateOne(
+      { _id: toId(req.params.id), role: 'OPERATOR' },
+      { $set: { isActive } },
+    );
+    if (!result.matchedCount) throw new ApiError(404, 'Operator not found');
+    res.json({ success: true, message: isActive ? 'Operator activated' : 'Operator deactivated' });
+  }),
 );
 
-// Delete operator (soft delete - deactivate instead of removing)
+// Unused accounts are deleted. Operators with records are only deactivated.
 router.delete(
-  '/operators/:id',
-  requireAuth,
-  requireRole('ADMIN'),
-  async (req, res) => {
-    try {
-      const operator = await User.findByIdAndUpdate(
-        req.params.id,
-        { isActive: false },
-        { new: true }
-      ).select('-password');
-
-      if (!operator) {
-        return res.status(404).json({
-          success: false,
-          message: 'Operator not found',
-        });
-      }
-
-      res.json({
-        success: true,
-        message: 'Operator deactivated',
-        data: operator,
-      });
-    } catch (error: any) {
-      res.status(400).json({ success: false, message: error.message });
+  '/:id',
+  catchAsync(async (req, res) => {
+    const _id = toId(req.params.id);
+    if (!(await users().findOne({ _id, role: 'OPERATOR' }))) {
+      throw new ApiError(404, 'Operator not found');
     }
-  }
-);
-
-// Get all operators (for admin view)
-router.get(
-  '/operators',
-  requireAuth,
-  requireRole('ADMIN'),
-  async (req, res) => {
-    try {
-      const operators = await User.find({ role: 'OPERATOR', isActive: true });
-      res.json({
-        success: true,
-        data: operators,
-      });
-    } catch (error: any) {
-      res.status(500).json({ success: false, message: error.message });
+    if (await WasteRequest.exists({ assignedOperator: _id })) {
+      await users().updateOne({ _id }, { $set: { isActive: false } });
+      return res.json({ success: true, message: 'Operator deactivated' });
     }
-  }
+    const db = mongoose.connection.getClient().db();
+    await db.collection('account').deleteMany({ userId: _id });
+    await db.collection('session').deleteMany({ userId: _id });
+    await users().deleteOne({ _id });
+    res.json({ success: true, message: 'Operator deleted' });
+  }),
 );
 
 export default router;

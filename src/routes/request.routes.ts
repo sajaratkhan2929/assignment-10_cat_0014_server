@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
+import { ObjectId } from 'mongodb';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
 import { ServiceArea } from '../models/serviceArea.model.js';
@@ -117,6 +119,51 @@ router.get(
     if (!allowed) throw new ApiError(403, 'Access denied');
 
     res.json({ success: true, data: request });
+  }),
+);
+
+// Admin can only change a request before collection starts
+const BEFORE_COLLECTION = ['REQUESTED', 'APPROVED', 'SCHEDULED'];
+
+// Approve and assign (or reassign) an Operator
+router.patch(
+  '/:id/approve',
+  requireAuth,
+  requireRole('ADMIN'),
+  catchAsync(async (req, res) => {
+    const id = objectId.parse(req.params.id);
+    const { operatorId } = z.object({ operatorId: objectId }).parse(req.body);
+    const operator = await mongoose.connection
+      .getClient()
+      .db()
+      .collection('user')
+      .findOne({ _id: new ObjectId(operatorId), role: 'OPERATOR', isActive: { $ne: false } });
+    if (!operator) throw new ApiError(400, 'Please choose an active Operator');
+
+    const request = await WasteRequest.findOneAndUpdate(
+      { _id: id, status: { $in: BEFORE_COLLECTION } },
+      { status: 'APPROVED', assignedOperator: operatorId },
+      { new: true },
+    );
+    if (!request) throw new ApiError(400, 'This request cannot be approved now');
+    res.json({ success: true, message: 'Request approved', data: request });
+  }),
+);
+
+router.patch(
+  '/:id/reject',
+  requireAuth,
+  requireRole('ADMIN'),
+  catchAsync(async (req, res) => {
+    const id = objectId.parse(req.params.id);
+    const { reason } = z.object({ reason: z.string().trim().min(3) }).parse(req.body);
+    const request = await WasteRequest.findOneAndUpdate(
+      { _id: id, status: { $in: BEFORE_COLLECTION } },
+      { status: 'REJECTED', rejectionReason: reason },
+      { new: true },
+    );
+    if (!request) throw new ApiError(400, 'This request cannot be rejected now');
+    res.json({ success: true, message: 'Request rejected', data: request });
   }),
 );
 
