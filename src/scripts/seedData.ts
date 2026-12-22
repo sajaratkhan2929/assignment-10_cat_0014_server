@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { connectDB } from '../config/db.js';
 import { ServiceArea } from '../models/serviceArea.model.js';
 import { WasteCategory } from '../models/wasteCategory.model.js';
+import { RecyclingCenter } from '../models/recyclingCenter.model.js';
 
 // Sample data. Images are placeholders until we add Cloudinary uploads.
 const categories = [
@@ -12,6 +13,19 @@ const categories = [
 ] as const;
 
 const areas = ['Merul Badda', 'Gulshan', 'Dhanmondi'];
+
+const recyclingCenters = [
+  {
+    name: 'GreenLoop Demo Center — Gulshan',
+    city: 'Dhaka',
+    address: 'Gulshan, Dhaka',
+  },
+  {
+    name: 'GreenLoop Demo Center — Dhanmondi',
+    city: 'Dhaka',
+    address: 'Dhanmondi, Dhaka',
+  },
+];
 
 const seedData = async () => {
   if (!(await connectDB())) throw new Error('MONGODB_URI is missing in .env');
@@ -49,7 +63,25 @@ const seedData = async () => {
       );
     }
 
-    console.log('[SEED] Sample categories and areas are ready.');
+    const plastic = await WasteCategory.findOne({ name: 'Plastic' });
+    const paper = await WasteCategory.findOne({ name: 'Paper' });
+    if (!plastic || !paper) throw new Error('Plastic and Paper categories must exist before seeding centers');
+
+    for (const center of recyclingCenters) {
+      await RecyclingCenter.updateOne(
+        { name: center.name },
+        {
+          $setOnInsert: {
+            ...center,
+            acceptedCategories: [plastic._id, paper._id],
+            isActive: true,
+          },
+        },
+        { upsert: true },
+      );
+    }
+
+    console.log('[SEED] Sample categories, areas, and recycling centers are ready.');
   } finally {
     await mongoose.disconnect();
   }
