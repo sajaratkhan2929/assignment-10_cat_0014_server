@@ -16,6 +16,11 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional().default(''),
   GOOGLE_CLIENT_SECRET: z.string().optional().default(''),
 
+  // SSLCommerz
+  SSLCOMMERZ_STORE_ID: z.string().optional().default(''),
+  SSLCOMMERZ_STORE_PASSWORD: z.string().optional().default(''),
+  SSLCOMMERZ_IS_LIVE: z.enum(['true', 'false']).default('false'),
+
   // Initial Admin Seed
   ADMIN_NAME: z.string().optional().default('GreenLoop Admin'),
   ADMIN_EMAIL: z.string().email().optional().or(z.literal('')).default(''),
