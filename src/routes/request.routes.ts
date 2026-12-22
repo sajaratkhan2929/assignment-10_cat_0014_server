@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
 import { Notification } from '../models/notification.model.js';
+import { RecyclingCenter } from '../models/recyclingCenter.model.js';
 import { ServiceArea } from '../models/serviceArea.model.js';
 import { WasteCategory } from '../models/wasteCategory.model.js';
 import { WasteRequest } from '../models/wasteRequest.model.js';
@@ -144,7 +145,11 @@ router.patch(
   catchAsync(async (req, res) => {
     const id = objectId.parse(req.params.id);
     const { weights, notes, proofImageUrl } = z
-      .object({ weights: z.record(z.number().min(0)), notes: z.string().max(500).optional(), proofImageUrl: z.string().url().optional() })
+      .object({
+        weights: z.record(z.number().finite().min(0)),
+        notes: z.string().max(500).optional(),
+        proofImageUrl: z.string().url().optional(),
+      })
       .parse(req.body);
 
     const request = await WasteRequest.findOne({
@@ -153,6 +158,15 @@ router.patch(
       status: 'SCHEDULED',
     });
     if (!request) throw new ApiError(400, 'Schedule the pickup before recording collection');
+
+    const expectedCategoryIds = request.items.map((item) => String(item.category));
+    const suppliedCategoryIds = Object.keys(weights);
+    if (
+      suppliedCategoryIds.length !== expectedCategoryIds.length ||
+      suppliedCategoryIds.some((categoryId) => !expectedCategoryIds.includes(categoryId))
+    ) {
+      throw new ApiError(400, 'Submit an actual weight for every selected category only');
+    }
 
     let total = 0;
     for (const item of request.items) {
@@ -208,9 +222,9 @@ router.patch(
     const data = z
       .object({
         category: objectId,
-        recyclableWeight: z.number().min(0),
-        nonRecyclableWeight: z.number().min(0),
-        centerName: z.string().max(100).optional(),
+        recyclableWeight: z.number().finite().min(0),
+        nonRecyclableWeight: z.number().finite().min(0),
+        centerId: objectId.optional(),
         notes: z.string().max(500).optional(),
       })
       .parse(req.body);
@@ -224,10 +238,24 @@ router.patch(
     if (Math.abs(data.recyclableWeight + data.nonRecyclableWeight - actual) > 0.001) {
       throw new ApiError(400, `Recyclable and non-recyclable weight must add up to ${actual} kg`);
     }
+    const center = data.centerId
+      ? await RecyclingCenter.findOne({ _id: data.centerId, isActive: true })
+      : null;
+    if (data.centerId && !center) {
+      throw new ApiError(400, 'Choose an active recycling center');
+    }
+    if (
+      center &&
+      center.acceptedCategories.length > 0 &&
+      !center.acceptedCategories.some((acceptedId) => String(acceptedId) === data.category)
+    ) {
+      throw new ApiError(400, 'This recycling center does not accept the selected waste category');
+    }
+
     item.set({
       recyclableWeight: data.recyclableWeight,
       nonRecyclableWeight: data.nonRecyclableWeight,
-      centerName: data.centerName,
+      centerName: center?.name,
       processingNotes: data.notes,
       processingStatus: 'PROCESSED',
     });
