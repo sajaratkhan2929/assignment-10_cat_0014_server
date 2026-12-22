@@ -52,8 +52,10 @@ router.post(
       `Active service areas: ${serviceAreas}`,
     ].join('\n');
 
-    const primaryModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-    const models = [...new Set([primaryModel, 'gemini-3.5-flash-lite'])];
+    // Flash-Lite is optimized for low-latency, lightweight chat. Keep the
+    // previous model as a fallback in case the primary model is unavailable.
+    const primaryModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+    const models = [...new Set([primaryModel, 'gemini-3.8-flash'])];
     let data: any = null;
     let lastError = 'The AI provider did not return a response';
 
