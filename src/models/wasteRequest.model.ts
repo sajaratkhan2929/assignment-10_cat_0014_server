@@ -1,67 +1,47 @@
-import { Schema, model, Document, Types } from 'mongoose';
+import { Schema, model } from 'mongoose';
 
-export interface IWasteRequest extends Document {
-  customer: Types.ObjectId;
-  wasteCategory: Types.ObjectId;
-  serviceArea: Types.ObjectId;
-  scheduledDate: Date;
-  status: 'pending' | 'accepted' | 'in_progress' | 'completed' | 'cancelled';
-  quantity: number;
-  notes: string;
-  isPaid: boolean;
-  paymentStatus: 'pending' | 'completed' | 'failed';
-  createdAt: Date;
-  updatedAt: Date;
-}
+export const REQUEST_STATUSES = [
+  'REQUESTED', 'APPROVED', 'REJECTED', 'SCHEDULED', 'COLLECTED',
+  'AWAITING_PAYMENT', 'PAID', 'COMPLETED', 'CANCELLED',
+] as const;
+export const PAYMENT_STATUSES = ['UNPAID', 'PENDING', 'PAID', 'FAILED'] as const;
 
-const wasteRequestSchema = new Schema<IWasteRequest>(
+// One selected waste category. Name and price are copied, so later price changes
+// by the Admin do not change old requests.
+const itemSchema = new Schema(
   {
-    customer: {
-      type: Schema.Types.ObjectId,
-      ref: 'User',
-      required: [true, 'Customer is required'],
-    },
-    wasteCategory: {
-      type: Schema.Types.ObjectId,
-      ref: 'WasteCategory',
-      required: [true, 'Waste category is required'],
-    },
-    serviceArea: {
-      type: Schema.Types.ObjectId,
-      ref: 'ServiceArea',
-      required: [true, 'Service area is required'],
-    },
-    scheduledDate: {
-      type: Date,
-      required: [true, 'Scheduled date is required'],
-    },
-    status: {
-      type: String,
-      enum: ['pending', 'accepted', 'in_progress', 'completed', 'cancelled'],
-      default: 'pending',
-    },
-    quantity: {
-      type: Number,
-      required: [true, 'Quantity is required'],
-      min: [1, 'Quantity must be at least 1'],
-    },
-    notes: {
-      type: String,
-      trim: true,
-    },
-    isPaid: {
-      type: Boolean,
-      default: false,
-    },
-    paymentStatus: {
-      type: String,
-      enum: ['pending', 'completed', 'failed'],
-      default: 'pending',
-    },
+    category: { type: Schema.Types.ObjectId, ref: 'WasteCategory', required: true },
+    categoryName: { type: String, required: true },
+    unitPrice: { type: Number, required: true, min: 0 },
+    estimatedWeight: { type: Number, required: true, min: 0.1 },
+    actualWeight: { type: Number, min: 0 },
+    description: String,
+    imageUrl: String,
   },
-  {
-    timestamps: true,
-  }
+  { _id: false },
 );
 
-export const WasteRequest = model<IWasteRequest>('WasteRequest', wasteRequestSchema);
+const wasteRequestSchema = new Schema(
+  {
+    requestNumber: { type: String, required: true, unique: true },
+    customer: { type: Schema.Types.ObjectId, required: true, index: true },
+    customerName: { type: String, required: true },
+    customerEmail: { type: String, required: true },
+    customerPhone: String,
+    items: { type: [itemSchema], required: true },
+    pickupAddress: { type: String, required: true, trim: true },
+    serviceArea: { type: Schema.Types.ObjectId, ref: 'ServiceArea', required: true },
+    preferredDate: { type: Date, required: true },
+    timeSlot: { type: String, required: true },
+    instructions: String,
+    estimatedFee: { type: Number, required: true, min: 0 },
+    finalFee: { type: Number, min: 0 },
+    status: { type: String, enum: REQUEST_STATUSES, default: 'REQUESTED' },
+    paymentStatus: { type: String, enum: PAYMENT_STATUSES, default: 'UNPAID' },
+    assignedOperator: { type: Schema.Types.ObjectId },
+    rejectionReason: String,
+  },
+  { timestamps: true },
+);
+
+export const WasteRequest = model('WasteRequest', wasteRequestSchema);

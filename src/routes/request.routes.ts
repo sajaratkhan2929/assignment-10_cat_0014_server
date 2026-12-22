@@ -1,160 +1,123 @@
+import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
-import { requireAuth, requireRole } from '../middlewares/auth.js';
-import { WasteRequest } from '../models/wasteRequest.model.js';
-import { User } from '../models/user.model.js';
 import { z } from 'zod';
+import { requireAuth, requireRole } from '../middlewares/auth.js';
+import { ServiceArea } from '../models/serviceArea.model.js';
+import { WasteCategory } from '../models/wasteCategory.model.js';
+import { WasteRequest } from '../models/wasteRequest.model.js';
+import { ApiError } from '../utils/ApiError.js';
+import { catchAsync } from '../utils/catchAsync.js';
 
 const router = Router();
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid ID');
 
-const wasteRequestSchema = z.object({
-  wasteCategory: z.string().min(1),
-  serviceArea: z.string().min(1),
-  scheduledDate: z.string().datetime(),
-  quantity: z.number().int().nonnegative().default(1),
-  notes: z.string().optional(),
+const createSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        category: objectId,
+        estimatedWeight: z.number().positive().min(0.1),
+        description: z.string().max(500).optional(),
+        imageUrl: z.string().url().optional(),
+      }),
+    )
+    .min(1),
+  pickupAddress: z.string().trim().min(5),
+  serviceArea: objectId,
+  preferredDate: z.coerce.date(),
+  timeSlot: z.string().min(1),
+  instructions: z.string().max(500).optional(),
 });
 
+// Customer creates a pickup request
 router.post(
   '/',
   requireAuth,
-  async (req, res) => {
-    try {
-      const user = req.user!;
-      const data = wasteRequestSchema.parse(req.body);
-      const request = await WasteRequest.create({
-        customer: user.id,
-        wasteCategory: data.wasteCategory,
-        serviceArea: data.serviceArea,
-        scheduledDate: new Date(data.scheduledDate),
-        quantity: data.quantity,
-        notes: data.notes,
-        status: 'pending',
-        isPaid: false,
-        paymentStatus: 'pending',
-      });
-      res.status(201).json({
-        success: true,
-        message: 'Waste collection request created successfully',
-        data: request,
-      });
-    } catch (error: any) {
-      res.status(400).json({ success: false, message: error.message });
+  requireRole('CUSTOMER'),
+  catchAsync(async (req, res) => {
+    const user = req.user!;
+    const data = createSchema.parse(req.body);
+
+    const today = new Date().toISOString().slice(0, 10);
+    if (data.preferredDate.toISOString().slice(0, 10) < today) {
+      throw new ApiError(400, 'Pickup date cannot be in the past');
     }
-  }
+
+    if (!(await ServiceArea.exists({ _id: data.serviceArea, isActive: true }))) {
+      throw new ApiError(400, 'Please choose an active service area');
+    }
+
+    const ids = data.items.map((item) => item.category);
+    if (new Set(ids).size !== ids.length) {
+      throw new ApiError(400, 'Each waste category can be selected only once');
+    }
+    const categories = await WasteCategory.find({ _id: { $in: ids }, isActive: true });
+
+    // Prices always come from the database, never from the browser
+    const items = data.items.map((item) => {
+      const category = categories.find((c) => String(c._id) === item.category);
+      if (!category) throw new ApiError(400, 'A selected category is not available');
+      return { ...item, categoryName: category.name, unitPrice: category.pricePerKg };
+    });
+
+    const total = items.reduce((sum, i) => sum + i.estimatedWeight * i.unitPrice, 0);
+
+    const request = await WasteRequest.create({
+      ...data,
+      items,
+      requestNumber: `GL-${today.replaceAll('-', '')}-${randomBytes(3).toString('hex').toUpperCase()}`,
+      customer: user.id,
+      customerName: user.name,
+      customerEmail: user.email,
+      customerPhone: user.phone,
+      estimatedFee: Math.round(total * 100) / 100,
+    });
+
+    res.status(201).json({ success: true, message: 'Request submitted', data: request });
+  }),
 );
 
-// Get my requests (customer)
+// Customer's own requests
 router.get(
   '/me',
   requireAuth,
-  async (req, res) => {
-    try {
-      const user = req.user!;
-      const requests = await WasteRequest.find({
-        customer: user.id,
-      })
-        .populate('wasteCategory')
-        .populate('serviceArea')
-        .sort({ createdAt: -1 });
-      res.json({ success: true, data: requests });
-    } catch (error: any) {
-      res.status(500).json({ success: false, message: error.message });
-    }
-  }
+  catchAsync(async (req, res) => {
+    const requests = await WasteRequest.find({ customer: req.user!.id })
+      .populate('serviceArea')
+      .sort({ createdAt: -1 });
+    res.json({ success: true, data: requests });
+  }),
 );
 
-// Get request by ID (for all roles)
+// All requests (Admin only)
+router.get(
+  '/',
+  requireAuth,
+  requireRole('ADMIN'),
+  catchAsync(async (_req, res) => {
+    const requests = await WasteRequest.find().populate('serviceArea').sort({ createdAt: -1 });
+    res.json({ success: true, data: requests });
+  }),
+);
+
+// One request: Admin, its owner, or its assigned Operator
 router.get(
   '/:id',
   requireAuth,
-  async (req, res) => {
-    try {
-      const user = req.user!;
-      const request = await WasteRequest.findById(req.params.id)
-        .populate('customer', '-password')
-        .populate('wasteCategory')
-        .populate('serviceArea')
-        .populate('assignedOperator', '-password');
+  catchAsync(async (req, res) => {
+    const user = req.user!;
+    const id = objectId.parse(req.params.id);
+    const request = await WasteRequest.findById(id).populate('serviceArea');
+    if (!request) throw new ApiError(404, 'Request not found');
 
-      if (!request) {
-        return res.status(404).json({
-          success: false,
-          message: 'Request not found',
-        });
-      }
+    const allowed =
+      user.role === 'ADMIN' ||
+      String(request.customer) === user.id ||
+      String(request.assignedOperator) === user.id;
+    if (!allowed) throw new ApiError(403, 'Access denied');
 
-      // Authorization check: Only owner, admin, or assigned operator can view
-      const isAdmin = user.role === 'ADMIN';
-      const isOwner = (request.customer as any)._id.toString() === user.id;
-      const isOperator = user.role === 'OPERATOR';
-
-      if (!isAdmin && !isOwner && !isOperator) {
-        return res.status(403).json({
-          success: false,
-          message: 'Access denied',
-        });
-      }
-
-      res.json({
-        success: true,
-        data: request,
-      });
-    } catch (error: any) {
-      res.status(500).json({ success: false, message: error.message });
-    }
-  }
-);
-
-// Get all requests (admin + operator)
-router.get(
-  '/',
-  requireAuth, requireRole('ADMIN'),
-  async (req, res) => {
-    try {
-      const requests = await WasteRequest.find()
-        .populate('customer')
-        .populate('wasteCategory')
-        .populate('serviceArea')
-        .sort({ createdAt: -1 });
-      res.json({ success: true, data: requests });
-    } catch (error: any) {
-      res.status(500).json({ success: false, message: error.message });
-    }
-  }
-);
-
-// Update request status (operator/admin)
-router.patch(
-  '/:id',
-  requireAuth, requireRole('ADMIN'),
-  async (req, res) => {
-    try {
-      const { status } = z
-        .object({ status: z.enum(['pending', 'accepted', 'in_progress', 'completed', 'cancelled']) })
-        .parse(req.body);
-
-      const request = await WasteRequest.findByIdAndUpdate(
-        req.params.id,
-        { status },
-        { new: true }
-      );
-
-      if (!request) {
-        return res.status(404).json({
-          success: false,
-          message: 'Request not found',
-        });
-      }
-
-      res.json({
-        success: true,
-        message: 'Request status updated successfully',
-        data: request,
-      });
-    } catch (error: any) {
-      res.status(400).json({ success: false, message: error.message });
-    }
-  }
+    res.json({ success: true, data: request });
+  }),
 );
 
 export default router;
