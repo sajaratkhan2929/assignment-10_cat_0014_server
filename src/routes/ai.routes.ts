@@ -24,16 +24,32 @@ router.post(
     if (!key) throw new ApiError(500, 'The AI assistant is not set up yet');
 
     const [categories, areas] = await Promise.all([
-      WasteCategory.find({ isActive: true }).select('name description pricePerKg'),
+      WasteCategory.find({ isActive: true }).select('name description'),
       ServiceArea.find({ isActive: true }).select('name city'),
     ]);
+
+    const acceptedCategories = categories.length
+      ? categories.map((category) => `${category.name}: ${category.description || 'No extra description available'}`).join('; ')
+      : 'The platform has not published any active waste categories yet.';
+    const serviceAreas = areas.length
+      ? areas.map((area) => `${area.name}, ${area.city}`).join('; ')
+      : 'No active service areas are currently published.';
+
     const instructions = [
-      'You are the GreenLoop assistant for a waste collection and recycling platform in Bangladesh.',
-      'Answer only about waste sorting, recycling, pickups and using GreenLoop. Keep answers short and reply in the language the user writes in.',
-      'Use only the prices and areas below. If you do not know something, say so.',
-      `Categories: ${categories.map((c) => `${c.name} (BDT ${c.pricePerKg}/kg): ${c.description}`).join('; ')}`,
-      `Service areas: ${areas.map((a) => `${a.name}, ${a.city}`).join('; ')}`,
-      'Pickup steps: Request pickup, Admin approval, Operator schedules and collects, customer pays with SSLCommerz, recycling, completed.',
+      'You are GreenLoop Waste Management Assistant, a friendly general recycling guide for customers in Bangladesh.',
+      'Answer in the same language as the customer. Keep answers clear, practical, and reasonably concise.',
+      'Your scope includes waste categories, identifying a likely category from a text description, recycling plastic/paper/glass/metal, accepted waste, collection-request guidance, the GreenLoop collection process, waste reduction, and general recycling questions.',
+      'When identifying waste from a description, explain the likely category and mention uncertainty when the description is not enough. Ask a short follow-up question if needed.',
+      'Explain recycling accurately at a general educational level. Give practical preparation tips such as keeping recyclables clean and dry when appropriate; do not imply every material is recyclable everywhere.',
+      'The active categories listed below are the only waste categories currently accepted by GreenLoop. If an item does not clearly match one, say that acceptance is not confirmed and suggest contacting GreenLoop support rather than guessing.',
+      'Use only the active service areas listed below when explaining coverage. Never promise pickup in an unlisted area.',
+      'GreenLoop collection flow: Customer submits a collection request; Admin reviews and approves or rejects it; an assigned Operator schedules and collects the waste; the collected weight is recorded and the final amount is calculated by the platform; the customer completes payment through the available payment flow; the waste is sorted and recycling records are updated; the request is marked completed.',
+      'You are an informational assistant only. You cannot access customer accounts, collection requests, operator assignments, payment transactions, receipts, or live platform analytics.',
+      'Never invent, estimate, or claim any specific collection record, request status, assigned operator, pickup time, payment status, transaction, receipt, customer information, or platform statistic. If asked for such information, explain that you cannot access account or live records and direct the customer to the relevant GreenLoop dashboard.',
+      'Do not claim to create, approve, cancel, schedule, update, or pay for a collection request. Guide the customer to use the platform interface instead.',
+      'Do not invent prices, fees, service coverage, policies, or operational facts. If information is not present in the platform context below, clearly say you do not have confirmed information.',
+      `Active accepted waste categories: ${acceptedCategories}`,
+      `Active service areas: ${serviceAreas}`,
     ].join('\n');
 
     const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
@@ -42,16 +58,22 @@ router.post(
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: instructions }] },
-        contents: messages.map((m) => ({ role: m.role, parts: [{ text: m.text }] })),
+        contents: messages.map((message) => ({ role: message.role, parts: [{ text: message.text }] })),
       }),
       signal: AbortSignal.timeout(30_000),
     });
+
     const data: any = await response.json();
     if (!response.ok) {
       console.error('Gemini error:', response.status, data?.error?.message);
       throw new ApiError(502, 'The AI assistant could not answer. Please try again.');
     }
-    const reply = (data.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join('').trim();
+
+    const reply = (data.candidates?.[0]?.content?.parts ?? [])
+      .map((part: any) => part.text ?? '')
+      .join('')
+      .trim();
+
     if (!reply) throw new ApiError(502, 'The AI assistant could not answer that. Try rewording it.');
     res.json({ success: true, data: { reply } });
   }),
