@@ -52,23 +52,19 @@ router.post(
       `Active service areas: ${serviceAreas}`,
     ].join('\\n');
 
-    // Retry transient Gemini overloads/timeouts once, then use the fallback model.
-    // Keep the total work bounded so a single chat request cannot run indefinitely.
+    // Try Gemini first, then switch to an independent provider if Gemini is unavailable.
+    // Keep the total request time bounded for the Vercel function runtime.
     const primaryModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     const fallbackModel = 'gemini-3.8-flash';
-    const attempts = [
-      { model: primaryModel, timeoutMs: 8_000, delayMs: 0 },
-      { model: fallbackModel, timeoutMs: 10_000, delayMs: 400 },
-      { model: fallbackModel, timeoutMs: 10_000, delayMs: 800 },
-    ];
     const retryableStatuses = new Set([429, 500, 502, 503, 504]);
-    let data: any = null;
+    let reply = '';
 
-    for (const [index, attempt] of attempts.entries()) {
-      if (attempt.delayMs) {
-        await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
-      }
+    const geminiAttempts = [
+      { model: primaryModel, timeoutMs: 8_000 },
+      { model: fallbackModel, timeoutMs: 8_000 },
+    ];
 
+    for (const [index, attempt] of geminiAttempts.entries()) {
       try {
         const response = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${attempt.model}:generateContent`,
@@ -85,31 +81,67 @@ router.post(
 
         const result: any = await response.json().catch(() => ({}));
         if (response.ok) {
-          data = result;
-          break;
+          reply = (result.candidates?.[0]?.content?.parts ?? [])
+            .map((part: any) => part.text ?? '')
+            .join('')
+            .trim();
+          if (reply) break;
+          console.warn(`Gemini attempt ${index + 1} (${attempt.model}) returned an empty response`);
+        } else {
+          const providerMessage = result?.error?.message || `HTTP ${response.status}`;
+          console.warn(`Gemini attempt ${index + 1} (${attempt.model}) returned ${response.status}: ${providerMessage}`);
+          if (!retryableStatuses.has(response.status)) break;
         }
-
-        const providerMessage = result?.error?.message || `HTTP ${response.status}`;
-        console.warn(`Gemini attempt ${index + 1} (${attempt.model}) returned ${response.status}: ${providerMessage}`);
-
-        if (!retryableStatuses.has(response.status)) break;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unknown request error';
         console.warn(`Gemini attempt ${index + 1} (${attempt.model}) failed: ${message}`);
-        // Network errors and timeouts are transient; continue to the next bounded attempt.
       }
     }
 
-    if (!data) {
+    // Groq uses an independent OpenAI-compatible API and is only called when configured.
+    const groqKey = process.env.GROQ_API_KEY;
+    if (!reply && groqKey) {
+      const groqModel = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
+      try {
+        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`,
+          },
+          body: JSON.stringify({
+            model: groqModel,
+            messages: [
+              { role: 'system', content: instructions },
+              ...messages.map((message) => ({
+                role: message.role === 'model' ? 'assistant' : 'user',
+                content: message.text,
+              })),
+            ],
+            max_completion_tokens: 700,
+            temperature: 0.5,
+          }),
+          signal: AbortSignal.timeout(10_000),
+        });
+
+        const result: any = await response.json().catch(() => ({}));
+        if (response.ok) {
+          reply = result.choices?.[0]?.message?.content?.trim() || '';
+          if (!reply) console.warn(`Groq fallback (${groqModel}) returned an empty response`);
+        } else {
+          const providerMessage = result?.error?.message || `HTTP ${response.status}`;
+          console.warn(`Groq fallback (${groqModel}) returned ${response.status}: ${providerMessage}`);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown request error';
+        console.warn(`Groq fallback (${groqModel}) failed: ${message}`);
+      }
+    }
+
+    if (!reply) {
       throw new ApiError(503, 'The AI assistant is temporarily busy. Please try again in a moment.');
     }
 
-    const reply = (data.candidates?.[0]?.content?.parts ?? [])
-      .map((part: any) => part.text ?? '')
-      .join('')
-      .trim();
-
-    if (!reply) throw new ApiError(502, 'The AI assistant could not answer that. Try rewording it.');
     res.json({ success: true, data: { reply } });
   }),
 );
