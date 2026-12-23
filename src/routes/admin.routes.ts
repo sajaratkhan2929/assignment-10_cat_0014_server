@@ -149,6 +149,18 @@ router.get('/recycling-centers', requireAuth, async (req, res) => {
   }
 });
 
+
+router.patch('/recycling-centers/:id', requireAuth, requireRole('ADMIN'), async (req, res) => {
+  try {
+    const data = recyclingCenterSchema.partial().parse(req.body);
+    const center = await RecyclingCenter.findByIdAndUpdate(req.params.id, data, { new: true }).populate('acceptedCategories');
+    if (!center) return res.status(404).json({ success: false, message: 'Recycling center not found' });
+    res.json({ success: true, message: 'Recycling center updated', data: center });
+  } catch (error: any) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+});
+
 router.patch('/service-areas/:id', requireAuth, requireRole('ADMIN'), async (req, res) => {
   try {
     const area = await ServiceArea.findByIdAndUpdate(req.params.id, serviceAreaSchema.partial().parse(req.body), { new: true });
