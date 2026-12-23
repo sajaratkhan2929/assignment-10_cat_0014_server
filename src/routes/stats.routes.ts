@@ -71,7 +71,7 @@ router.get(
                   collectedWeight: {
                     $sum: {
                       $cond: [
-                        { $eq: ['$status', 'COMPLETED'] },
+                        { $in: ['$status', ['COLLECTED', 'AWAITING_PAYMENT', 'PAID', 'COMPLETED']] },
                         { $ifNull: ['$items.actualWeight', 0] },
                         0,
                       ],
