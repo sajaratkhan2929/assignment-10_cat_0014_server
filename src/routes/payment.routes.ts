@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
 import { Payment } from '../models/payment.model.js';
+import { Notification } from '../models/notification.model.js';
 import { WasteRequest } from '../models/wasteRequest.model.js';
 import { ApiError } from '../utils/ApiError.js';
 import { catchAsync } from '../utils/catchAsync.js';
@@ -83,6 +84,13 @@ const confirmPayment = async (body: Record<string, string>) => {
       currentPayment.transactionId = result.bank_tran_id || tranId;
       currentPayment.paidAt = new Date();
       await currentPayment.save({ session });
+      await Notification.create(
+        [{
+          user: currentPayment.customer,
+          message: `Payment received: ৳${currentPayment.amount} for ${currentPayment.requestNumber}. Thank you!`,
+        }],
+        { session },
+      );
     });
   } finally {
     await session.endSession();
