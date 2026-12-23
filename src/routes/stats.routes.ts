@@ -48,20 +48,41 @@ router.get(
                 },
               },
               { $unwind: { path: '$area', preserveNullAndEmptyArrays: true } },
+              { $unwind: { path: '$items', preserveNullAndEmptyArrays: true } },
               {
                 $group: {
                   _id: { $ifNull: ['$area.name', 'Unknown area'] },
-                  requests: { $sum: 1 },
-                  completed: { $sum: { $cond: [{ $eq: ['$status', 'COMPLETED'] }, 1, 0] } },
+                  requestIds: { $addToSet: '$_id' },
+                  completedRequestIds: {
+                    $addToSet: {
+                      $cond: [{ $eq: ['$status', 'COMPLETED'] }, '$_id', null],
+                    },
+                  },
                   collectedWeight: {
                     $sum: {
                       $cond: [
                         { $eq: ['$status', 'COMPLETED'] },
-                        { $sum: { $map: { input: '$items', as: 'item', in: { $ifNull: ['$item.actualWeight', 0] } } } },
+                        { $ifNull: ['$items.actualWeight', 0] },
                         0,
                       ],
                     },
                   },
+                },
+              },
+              {
+                $project: {
+                  _id: 1,
+                  requests: { $size: '$requestIds' },
+                  completed: {
+                    $size: {
+                      $filter: {
+                        input: '$completedRequestIds',
+                        as: 'requestId',
+                        cond: { $ne: ['$requestId', null] },
+                      },
+                    },
+                  },
+                  collectedWeight: 1,
                 },
               },
               { $sort: { requests: -1, _id: 1 } },
