@@ -11,17 +11,16 @@ async function ensureDatabaseConnection(): Promise<boolean> {
     return true;
   }
 
-  if (ready) {
-    return ready;
+  // Share one connection attempt between concurrent requests in this
+  // serverless function instance instead of starting parallel attempts.
+  if (!ready) {
+    ready = (mongoose.connection.readyState === 2
+      ? mongoose.connection.asPromise().then(() => Boolean(mongoose.connection.db))
+      : connectDB()
+    ).finally(() => {
+      ready = undefined;
+    });
   }
-
-  if (mongoose.connection.readyState === 2) {
-    return mongoose.connection.asPromise().then(() => Boolean(mongoose.connection.db));
-  }
-
-  ready = connectDB().finally(() => {
-    ready = undefined;
-  });
 
   return ready;
 }
