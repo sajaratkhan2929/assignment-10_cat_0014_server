@@ -359,6 +359,32 @@ router.patch(
   }),
 );
 
+// Admin can cancel a request only before collection starts.
+router.patch(
+  '/:id/admin-cancel',
+  requireAuth,
+  requireRole('ADMIN'),
+  catchAsync(async (req, res) => {
+    const id = objectId.parse(req.params.id);
+    const request = await WasteRequest.findOneAndUpdate(
+      { _id: id, status: { $in: ['REQUESTED', 'APPROVED', 'SCHEDULED'] } },
+      { $set: { status: 'CANCELLED' } },
+      { new: true },
+    );
+    if (!request) throw new ApiError(400, 'This request cannot be cancelled after collection starts');
+    const notifications: Array<{ user: unknown; message: string }> = [
+      { user: request.customer, message: `Your request ${request.requestNumber} was cancelled by the Admin.` },
+    ];
+    if (request.assignedOperator) {
+      notifications.push({
+        user: request.assignedOperator,
+        message: `Request ${request.requestNumber} was cancelled by the Admin.`,
+      });
+    }
+    await Notification.insertMany(notifications);
+    res.json({ success: true, message: 'Request cancelled', data: request });
+  }),
+);
 // Admin can only change a request before collection starts
 const BEFORE_COLLECTION = ['REQUESTED', 'APPROVED', 'SCHEDULED'];
 
