@@ -25,12 +25,13 @@ const createAuthInstance = () => {
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
     trustedOrigins: [env.CLIENT_URL],
-    // Trust Google's verified email claims when linking an existing local account.
-    // This lets existing Operator records sign in with Google without manually
-    // editing each user's emailVerified flag or inserting account records.
-    accountLinking: {
-      enabled: true,
-      trustedProviders: ['google'],
+    // Better Auth v1 expects account-linking settings under the account option.
+    // Google is trusted so existing users can link a matching Google identity.
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ['google'],
+      },
     },
     database: mongodbAdapter(db, { client }),
     // The frontend and auth API use different Vercel origins. Allow the
