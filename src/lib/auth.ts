@@ -89,14 +89,14 @@ const createAuthInstance = () => {
           source.oauth.profile?.email_verified === true ||
           source.oauth.profile?.email_verified === 'true';
 
-        if (!googleEmailVerified || providerUser.emailVerified !== true) {
+        if (!googleEmailVerified || user.emailVerified !== true) {
           return {
             error: 'google_email_not_verified',
             errorDescription: 'Use a Google account with a verified email address.',
           };
         }
 
-        const email = providerUser.email?.trim().toLowerCase();
+        const email = user.email?.trim().toLowerCase();
         if (!email) {
           return {
             error: 'google_email_missing',
@@ -104,7 +104,9 @@ const createAuthInstance = () => {
           };
         }
 
-        const match = await context.context.internalAdapter.findUserByEmail(email);
+        const match = await context.context.internalAdapter.findUserByEmail(email, {
+          includeAccounts: true,
+        });
         if (!match) return;
 
         const existingUser = match.user as typeof match.user & {
