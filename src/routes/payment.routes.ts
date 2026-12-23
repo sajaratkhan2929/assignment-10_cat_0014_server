@@ -32,24 +32,44 @@ const confirmPayment = async (body: Record<string, string>) => {
   if (!payment) throw new ApiError(404, 'Payment not found');
 
   const query = new URLSearchParams({ val_id: valId, format: 'json', ...credentials() });
-  const response = await fetch(`${baseUrl()}/validator/api/validationserverAPI.php?${query}`);
-  const result = (await response.json()) as Record<string, string>;
+  const response = await fetch(\`\${baseUrl()}/validator/api/validationserverAPI.php?\${query}\`, {
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new ApiError(502, 'SSLCommerz validation service is unavailable');
 
+  const result = (await response.json()) as Record<string, string>;
   if (
     !['VALID', 'VALIDATED'].includes(result.status) ||
     result.tran_id !== tranId ||
     result.currency_type !== 'BDT' ||
+    !Number.isFinite(Number(result.currency_amount)) ||
     Math.abs(Number(result.currency_amount) - payment.amount) > 0.01
   ) {
     throw new ApiError(400, 'Payment could not be validated');
   }
 
-  payment.status = 'PAID';
-  payment.transactionId = result.bank_tran_id || tranId;
-  payment.paidAt ??= new Date();
-  await payment.save();
+  // Only one concurrent callback can move a payment from PENDING to PAID.
+  const updatedPayment = await Payment.findOneAndUpdate(
+    { _id: payment._id, status: 'PENDING' },
+    {
+      $set: {
+        status: 'PAID',
+        transactionId: result.bank_tran_id || tranId,
+        paidAt: new Date(),
+      },
+    },
+    { new: true },
+  );
+
+  // A repeated success/IPN callback is safe when the payment is already PAID.
+  if (!updatedPayment) {
+    const currentPayment = await Payment.findById(payment._id).select('status');
+    if (currentPayment?.status === 'PAID') return;
+    throw new ApiError(409, 'Payment is no longer pending');
+  }
+
   await WasteRequest.updateOne(
-    { _id: payment.request, status: 'AWAITING_PAYMENT' },
+    { _id: updatedPayment.request, status: 'AWAITING_PAYMENT' },
     { status: 'PAID', paymentStatus: 'PAID' },
   );
 };
