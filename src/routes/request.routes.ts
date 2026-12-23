@@ -150,7 +150,7 @@ router.patch(
     if (!request) throw new ApiError(400, 'This request cannot be scheduled');
     await Notification.create({
       user: request.customer,
-      message: `Pickup for ${request.requestNumber} is scheduled for ${request.confirmedDate.toISOString().slice(0, 10)} (${request.confirmedTimeSlot}).`,
+      message: `Pickup for ${request.requestNumber} is scheduled for ${data.confirmedDate.toISOString().slice(0, 10)} (${request.confirmedTimeSlot}).`,
     });
     res.json({ success: true, message: 'Pickup scheduled', data: request });
   }),
