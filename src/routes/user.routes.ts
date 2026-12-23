@@ -11,7 +11,7 @@ const router = Router();
 const updateProfileSchema = z
   .object({
     name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80).optional(),
-    phone: z.string().trim().min(6, 'Enter a valid phone number').max(25).optional(),
+    phone: z.string().trim().max(25).refine((value) => value === '' || value.length >= 6, 'Enter a valid phone number').optional(),
     address: z.string().trim().max(250).optional(),
     image: z.string().url('Image must be a valid URL').nullable().optional(),
   })
