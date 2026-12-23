@@ -50,27 +50,38 @@ router.post(
       'Do not invent prices, fees, service coverage, policies, or operational facts. If information is not present in the platform context below, clearly say you do not have confirmed information.',
       `Active accepted waste categories: ${acceptedCategories}`,
       `Active service areas: ${serviceAreas}`,
-    ].join('\n');
+    ].join('\\n');
 
-    // Flash-Lite is optimized for low-latency, lightweight chat. Keep the
-    // previous model as a fallback in case the primary model is unavailable.
+    // Retry transient Gemini overloads/timeouts once, then use the fallback model.
+    // Keep the total work bounded so a single chat request cannot run indefinitely.
     const primaryModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-    const models = [...new Set([primaryModel, 'gemini-3.8-flash'])];
+    const fallbackModel = 'gemini-3.8-flash';
+    const attempts = [
+      { model: primaryModel, timeoutMs: 8_000, delayMs: 0 },
+      { model: fallbackModel, timeoutMs: 10_000, delayMs: 400 },
+      { model: fallbackModel, timeoutMs: 10_000, delayMs: 800 },
+    ];
+    const retryableStatuses = new Set([429, 500, 502, 503, 504]);
     let data: any = null;
-    let lastError = 'The AI provider did not return a response';
 
-    for (const [index, model] of models.entries()) {
+    for (const [index, attempt] of attempts.entries()) {
+      if (attempt.delayMs) {
+        await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
+      }
+
       try {
-        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: instructions }] },
-            contents: messages.map((message) => ({ role: message.role, parts: [{ text: message.text }] })),
-          }),
-          // Keep the fast primary attempt short; allow the fallback a little longer.
-          signal: AbortSignal.timeout(index === 0 ? 8_000 : 10_000),
-        });
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${attempt.model}:generateContent`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: instructions }] },
+              contents: messages.map((message) => ({ role: message.role, parts: [{ text: message.text }] })),
+            }),
+            signal: AbortSignal.timeout(attempt.timeoutMs),
+          },
+        );
 
         const result: any = await response.json().catch(() => ({}));
         if (response.ok) {
@@ -78,12 +89,14 @@ router.post(
           break;
         }
 
-        lastError = result?.error?.message || `Gemini returned HTTP ${response.status}`;
-        console.error(`Gemini model ${model} error:`, response.status, lastError);
-        if (![429, 500, 502, 503, 504].includes(response.status)) break;
+        const providerMessage = result?.error?.message || `HTTP ${response.status}`;
+        console.warn(`Gemini attempt ${index + 1} (${attempt.model}) returned ${response.status}: ${providerMessage}`);
+
+        if (!retryableStatuses.has(response.status)) break;
       } catch (error) {
-        lastError = error instanceof Error ? error.message : 'Unknown Gemini request error';
-        console.error(`Gemini model ${model} request failed:`, lastError);
+        const message = error instanceof Error ? error.message : 'Unknown request error';
+        console.warn(`Gemini attempt ${index + 1} (${attempt.model}) failed: ${message}`);
+        // Network errors and timeouts are transient; continue to the next bounded attempt.
       }
     }
 
