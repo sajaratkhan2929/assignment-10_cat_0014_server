@@ -23,6 +23,16 @@ router.get(
           $facet: {
             statuses: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
             monthly: [{ $group: { _id: month('$createdAt'), count: { $sum: 1 } } }, { $sort: { _id: 1 } }],
+            monthlyCollected: [
+              { $match: { collectedAt: { $exists: true, $ne: null } } },
+              {
+                $group: {
+                  _id: month('$collectedAt'),
+                  weight: { $sum: { $sum: '$items.actualWeight' } },
+                },
+              },
+              { $sort: { _id: 1 } },
+            ],
             categories: [
               { $unwind: '$items' },
               { $group: { _id: '$items.categoryName', weight: { $sum: { $ifNull: ['$items.actualWeight', 0] } } } },
