@@ -18,6 +18,7 @@ const itemSchema = new Schema(
     recyclableWeight: { type: Number, min: 0 },
     nonRecyclableWeight: { type: Number, min: 0 },
     centerName: String,
+    centerId: { type: Schema.Types.ObjectId, ref: "RecyclingCenter" },
     processingNotes: String,
     processingStatus: { type: String, enum: ['PENDING', 'PROCESSED'], default: 'PENDING' },
     description: String,
