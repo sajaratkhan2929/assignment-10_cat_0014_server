@@ -31,6 +31,9 @@ const createAuthInstance = () => {
       accountLinking: {
         enabled: true,
         trustedProviders: ['google'],
+        // Existing unverified users may only be linked through the guarded
+        // Google flow below. Keep this compatibility switch scoped by policy.
+        requireLocalEmailVerified: false,
       },
     },
     database: mongodbAdapter(db, { client }),
@@ -71,6 +74,59 @@ const createAuthInstance = () => {
         }
       : {}),
     user: {
+      validateUserInfo: async ({ user: providerUser, source }, context) => {
+        if (
+          source.action !== 'link-account' ||
+          source.method !== 'oauth' ||
+          source.oauth?.providerId !== 'google'
+        ) {
+          return;
+        }
+
+        // Never link an account unless Google explicitly confirms ownership
+        // of the exact email address being linked.
+        const googleEmailVerified =
+          source.oauth.profile?.email_verified === true ||
+          source.oauth.profile?.email_verified === 'true';
+
+        if (!googleEmailVerified || providerUser.emailVerified !== true) {
+          return {
+            error: 'google_email_not_verified',
+            errorDescription: 'Use a Google account with a verified email address.',
+          };
+        }
+
+        const email = providerUser.email?.trim().toLowerCase();
+        if (!email) {
+          return {
+            error: 'google_email_missing',
+            errorDescription: 'Google did not provide a verified email address.',
+          };
+        }
+
+        const match = await context.context.internalAdapter.findUserByEmail(email);
+        if (!match) return;
+
+        const existingUser = match.user as typeof match.user & {
+          role?: UserRole;
+          isActive?: boolean;
+        };
+
+        // The only unverified local records eligible for this one-time
+        // Google proof are active Operator accounts provisioned by an Admin.
+        // Unverified Customer/Admin records remain protected from implicit
+        // linking, preventing the general pre-registration account-takeover
+        // scenario described in Better Auth's security guidance.
+        if (
+          !existingUser.emailVerified &&
+          (existingUser.role !== 'OPERATOR' || existingUser.isActive !== true)
+        ) {
+          return {
+            error: 'local_email_not_verified',
+            errorDescription: 'This account must verify its email before Google sign-in can be linked.',
+          };
+        }
+      },
       additionalFields: {
         role: {
           type: 'string',
