@@ -23,7 +23,7 @@ const createAuthInstance = () => {
 
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,
-    baseURL: env.BETTER_AUTH_URL,
+    baseURL: env.CLIENT_URL,
     trustedOrigins: [env.CLIENT_URL],
     // Better Auth v1 expects account-linking settings under the account option.
     // Google is trusted so existing users can link a matching Google identity.
@@ -37,19 +37,6 @@ const createAuthInstance = () => {
       },
     },
     database: mongodbAdapter(db, { client }),
-    // The frontend and auth API use different Vercel origins. Allow the
-    // short-lived OAuth state cookie to be set and returned across that flow
-    // without weakening the SameSite policy of session cookies.
-    advanced: {
-      cookies: {
-        state: {
-          attributes: {
-            sameSite: 'none',
-            secure: true,
-          },
-        },
-      },
-    },
     // Email registration needs a phone number
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
@@ -89,14 +76,14 @@ const createAuthInstance = () => {
           source.oauth.profile?.email_verified === true ||
           source.oauth.profile?.email_verified === 'true';
 
-        if (!googleEmailVerified || user.emailVerified !== true) {
+        if (!googleEmailVerified || providerUser.emailVerified !== true) {
           return {
             error: 'google_email_not_verified',
             errorDescription: 'Use a Google account with a verified email address.',
           };
         }
 
-        const email = user.email?.trim().toLowerCase();
+        const email = providerUser.email?.trim().toLowerCase();
         if (!email) {
           return {
             error: 'google_email_missing',
@@ -114,11 +101,9 @@ const createAuthInstance = () => {
           isActive?: boolean;
         };
 
-        // The only unverified local records eligible for this one-time
-        // Google proof are active Operator accounts provisioned by an Admin.
-        // Unverified Customer/Admin records remain protected from implicit
-        // linking, preventing the general pre-registration account-takeover
-        // scenario described in Better Auth's security guidance.
+        // Google may prove ownership for an existing active Operator record
+        // provisioned by an Admin. Other unverified local accounts remain
+        // protected against pre-registration account takeover.
         if (
           !existingUser.emailVerified &&
           (existingUser.role !== 'OPERATOR' || existingUser.isActive !== true)
