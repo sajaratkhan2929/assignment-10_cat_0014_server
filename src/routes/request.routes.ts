@@ -77,6 +77,21 @@ router.post(
       estimatedFee: Math.round(total * 100) / 100,
     });
 
+    const admins = await mongoose.connection
+      .getClient()
+      .db()
+      .collection('user')
+      .find({ role: 'ADMIN', isActive: { $ne: false } }, { projection: { _id: 1 } })
+      .toArray();
+    if (admins.length) {
+      await Notification.insertMany(
+        admins.map((admin) => ({
+          user: admin._id,
+          message: `New collection request ${request.requestNumber} has been submitted.`,
+        })),
+      );
+    }
+
     res.status(201).json({ success: true, message: 'Request submitted', data: request });
   }),
 );
@@ -133,6 +148,10 @@ router.patch(
       { new: true },
     );
     if (!request) throw new ApiError(400, 'This request cannot be scheduled');
+    await Notification.create({
+      user: request.customer,
+      message: `Pickup for ${request.requestNumber} is scheduled for ${request.confirmedDate.toISOString().slice(0, 10)} (${request.confirmedTimeSlot}).`,
+    });
     res.json({ success: true, message: 'Pickup scheduled', data: request });
   }),
 );
@@ -181,6 +200,10 @@ router.patch(
     request.collectedAt = new Date();
     request.status = 'COLLECTED';
     await request.save();
+    await Notification.create({
+      user: request.customer,
+      message: `Your waste collection for ${request.requestNumber} is complete. The final fee is being reviewed.`,
+    });
 
     res.json({ success: true, message: `Collection saved. Review the calculated final fee: ৳${request.finalFee}`, data: request });
   }),
@@ -280,6 +303,10 @@ router.patch(
     const centerName = [...new Set(request.items.map((i) => i.centerName).filter(Boolean))].join(', ');
     request.set({ recycling: { centerName, recycledWeight }, status: 'COMPLETED', completedAt: new Date() });
     await request.save();
+    await Notification.create({
+      user: request.customer,
+      message: `Recycling for ${request.requestNumber} is complete. Thank you for choosing GreenLoop!`,
+    });
     res.json({ success: true, message: 'Request completed', data: request });
   }),
 );
