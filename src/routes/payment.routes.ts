@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Router, type Request, type Response } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { requireAuth, requireRole } from '../middlewares/auth.js';
@@ -119,29 +119,28 @@ router.post(
 router.post(
   '/ipn',
   catchAsync(async (req, res) => {
-    if (req.body.val_id) await confirmPayment(req.body);
+    // An IPN without both identifiers cannot be validated. Never acknowledge
+    // an incomplete notification as successfully processed.
+    if (!req.body?.val_id || !req.body?.tran_id) {
+      throw new ApiError(400, 'Missing SSLCommerz transaction validation details');
+    }
+    await confirmPayment(req.body);
     res.json({ success: true });
   }),
 );
 
-const markFailed = (result: 'failed' | 'cancelled') =>
-  catchAsync(async (req: Request, res: Response) => {
-    const tranId = z.string().parse(req.body.tran_id);
-    const payment = await Payment.findOneAndUpdate(
-      { sessionId: tranId, status: 'PENDING' },
-      { status: 'FAILED' },
-    );
-    if (payment) {
-      await WasteRequest.updateOne(
-        { _id: payment.request, status: 'AWAITING_PAYMENT' },
-        { paymentStatus: 'FAILED' },
-      );
-    }
+// Fail/cancel callbacks do not carry a verifiable validation ID. Do not
+// mutate payment or request state based on unauthenticated callback fields:
+// a forged callback could otherwise deny a legitimate payment. Pending
+// sessions are expired by the checkout flow after the 30-minute window.
+const redirectFromUnverifiedCallback = (result: 'failed' | 'cancelled') =>
+  catchAsync(async (req, res) => {
+    const tranId = z.string().min(1).parse(req.body?.tran_id);
     backToClient(res, result, tranId);
   });
 
-router.post('/fail', markFailed('failed'));
-router.post('/cancel', markFailed('cancelled'));
+router.post('/fail', redirectFromUnverifiedCallback('failed'));
+router.post('/cancel', redirectFromUnverifiedCallback('cancelled'));
 
 router.post(
   '/checkout/:requestId',
