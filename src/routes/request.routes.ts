@@ -382,6 +382,16 @@ router.patch(
   }),
 );
 
+// Return only the signed-in user's unread notification count
+router.get(
+  '/notifications/unread-count',
+  requireAuth,
+  catchAsync(async (req, res) => {
+    const count = await Notification.countDocuments({ user: req.user!.id, isRead: false });
+    res.json({ success: true, data: { count } });
+  }),
+);
+
 // Each user sees only their own notifications, and opening the list marks them read
 router.get(
   '/notifications/me',
