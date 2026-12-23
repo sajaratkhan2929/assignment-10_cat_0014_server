@@ -7,8 +7,24 @@ export const connectDB = async (): Promise<boolean> => {
     return false;
   }
 
+  if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+    return true;
+  }
+
   try {
-    const conn = await mongoose.connect(env.MONGODB_URI);
+    // Keep each Vercel function's pool small. Serverless instances scale
+    // horizontally, so the driver's default pool of 100 can overwhelm
+    // a small Atlas cluster when several instances start together.
+    const conn = await mongoose.connect(env.MONGODB_URI, {
+      maxPoolSize: 10,
+      minPoolSize: 0,
+      maxIdleTimeMS: 10000,
+      serverSelectionTimeoutMS: 10000,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 45000,
+      retryReads: true,
+      retryWrites: true,
+    });
     console.log(`[DB] MongoDB connected: ${conn.connection.host}/${conn.connection.name}`);
     return true;
   } catch (error) {
