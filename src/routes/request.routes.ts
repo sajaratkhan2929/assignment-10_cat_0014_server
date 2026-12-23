@@ -397,8 +397,8 @@ router.get(
   '/notifications/me',
   requireAuth,
   catchAsync(async (req, res) => {
-    const list = await Notification.find({ user: req.user!.id }).sort({ createdAt: -1 }).limit(50);
     await Notification.updateMany({ user: req.user!.id, isRead: false }, { isRead: true });
+    const list = await Notification.find({ user: req.user!.id }).sort({ createdAt: -1 }).limit(50);
     res.json({ success: true, data: list });
   }),
 );
