@@ -156,11 +156,13 @@ const confirmFailedTransaction = async (tranId: string) => {
   const transaction = result.element?.find(
     (item) => item.tran_id === tranId,
   );
+  const transactionAmount = Number(transaction?.amount);
   if (
     result.APIConnect !== 'DONE' ||
     !transaction ||
     !['FAILED'].includes(String(transaction.status).toUpperCase()) ||
-    Math.abs(Number(transaction.amount) - payment.amount) > 0.01 ||
+    !Number.isFinite(transactionAmount) ||
+    Math.abs(transactionAmount - payment.amount) > 0.01 ||
     String(transaction.currency || '').toUpperCase() !== 'BDT'
   ) return;
 
