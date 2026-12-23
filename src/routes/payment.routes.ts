@@ -153,7 +153,7 @@ router.post(
       throw new ApiError(400, 'This request is not ready for payment');
     }
 
-    // Reuse a recent payment page instead of opening a second one
+    // Reuse an active payment page instead of opening a second one.
     const recent = await Payment.findOne({
       request: request._id,
       status: 'PENDING',
@@ -162,46 +162,88 @@ router.post(
     });
     if (recent) return res.json({ success: true, url: recent.gatewayUrl });
 
-    const tranId = `GL${Date.now()}${randomBytes(4).toString('hex')}`;
-    const callback = `${env.SERVER_URL.replace(/\/$/, '')}/api/payments`;
-    const response = await fetch(`${baseUrl()}/gwprocess/v4/api.php`, {
-      method: 'POST',
-      body: new URLSearchParams({
-        ...credentials(),
-        total_amount: request.finalFee.toFixed(2),
-        currency: 'BDT',
-        tran_id: tranId,
-        success_url: `${callback}/success`,
-        fail_url: `${callback}/fail`,
-        cancel_url: `${callback}/cancel`,
-        ipn_url: `${callback}/ipn`,
-        cus_name: request.customerName,
-        cus_email: request.customerEmail,
-        cus_phone: request.customerPhone || '01700000000',
-        cus_add1: request.pickupAddress,
-        cus_city: 'Dhaka',
-        cus_country: 'Bangladesh',
-        shipping_method: 'NO',
-        product_name: `Waste collection ${request.requestNumber}`,
-        product_category: 'Service',
-        product_profile: 'non-physical-goods',
-      }),
-    });
-    const session = (await response.json()) as Record<string, string>;
-    if (session.status !== 'SUCCESS' || !session.GatewayPageURL) {
-      throw new ApiError(502, session.failedreason || 'SSLCommerz did not start the payment');
+    // Expire old pending sessions before allowing a new checkout attempt.
+    const staleBefore = new Date(Date.now() - 30 * 60 * 1000);
+    const expired = await Payment.updateMany(
+      { request: request._id, status: 'PENDING', createdAt: { $lte: staleBefore } },
+      { $set: { status: 'FAILED' } },
+    );
+    if (expired.modifiedCount > 0) {
+      await WasteRequest.updateOne(
+        { _id: request._id, status: 'AWAITING_PAYMENT', paymentStatus: 'PENDING' },
+        { $set: { paymentStatus: 'FAILED' } },
+      );
     }
 
-    await Payment.create({
-      request: request._id,
-      requestNumber: request.requestNumber,
-      customer: req.user!.id,
-      sessionId: tranId,
-      gatewayUrl: session.GatewayPageURL,
-      amount: request.finalFee,
-    });
-    await WasteRequest.updateOne({ _id: request._id }, { paymentStatus: 'PENDING' });
-    res.json({ success: true, url: session.GatewayPageURL });
+    // Atomically reserve this request for one checkout initializer. This
+    // closes the race where two parallel requests both pass the recent lookup.
+    const claimedRequest = await WasteRequest.findOneAndUpdate(
+      {
+        _id: request._id,
+        customer: req.user!.id,
+        status: 'AWAITING_PAYMENT',
+        paymentStatus: { $in: ['UNPAID', 'FAILED'] },
+      },
+      { $set: { paymentStatus: 'PENDING' } },
+      { new: true },
+    );
+    if (!claimedRequest) {
+      throw new ApiError(409, 'A payment session is already being prepared or pending for this request. Please refresh and try again.');
+    }
+
+    const tranId = `GL${Date.now()}${randomBytes(4).toString('hex')}`;
+    const callback = `${env.SERVER_URL.replace(/\\/$/, '')}/api/payments`;
+
+    try {
+      const response = await fetch(`${baseUrl()}/gwprocess/v4/api.php`, {
+        method: 'POST',
+        body: new URLSearchParams({
+          ...credentials(),
+          total_amount: claimedRequest.finalFee!.toFixed(2),
+          currency: 'BDT',
+          tran_id: tranId,
+          success_url: `${callback}/success`,
+          fail_url: `${callback}/fail`,
+          cancel_url: `${callback}/cancel`,
+          ipn_url: `${callback}/ipn`,
+          cus_name: claimedRequest.customerName,
+          cus_email: claimedRequest.customerEmail,
+          cus_phone: claimedRequest.customerPhone || '01700000000',
+          cus_add1: claimedRequest.pickupAddress,
+          cus_city: 'Dhaka',
+          cus_country: 'Bangladesh',
+          shipping_method: 'NO',
+          product_name: `Waste collection ${claimedRequest.requestNumber}`,
+          product_category: 'Service',
+          product_profile: 'non-physical-goods',
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new ApiError(502, 'SSLCommerz payment service is unavailable');
+
+      const gatewaySession = (await response.json()) as Record<string, string>;
+      if (gatewaySession.status !== 'SUCCESS' || !gatewaySession.GatewayPageURL) {
+        throw new ApiError(502, gatewaySession.failedreason || 'SSLCommerz did not start the payment');
+      }
+
+      await Payment.create({
+        request: claimedRequest._id,
+        requestNumber: claimedRequest.requestNumber,
+        customer: req.user!.id,
+        sessionId: tranId,
+        gatewayUrl: gatewaySession.GatewayPageURL,
+        amount: claimedRequest.finalFee,
+      });
+
+      return res.json({ success: true, url: gatewaySession.GatewayPageURL });
+    } catch (error) {
+      // Release the reservation only if this checkout attempt still owns it.
+      await WasteRequest.updateOne(
+        { _id: claimedRequest._id, status: 'AWAITING_PAYMENT', paymentStatus: 'PENDING' },
+        { $set: { paymentStatus: 'FAILED' } },
+      );
+      throw error;
+    }
   }),
 );
 
