@@ -48,30 +48,45 @@ const confirmPayment = async (body: Record<string, string>) => {
     throw new ApiError(400, 'Payment could not be validated');
   }
 
-  // Only one concurrent callback can move a payment from PENDING to PAID.
-  const updatedPayment = await Payment.findOneAndUpdate(
-    { _id: payment._id, status: 'PENDING' },
-    {
-      $set: {
-        status: 'PAID',
-        transactionId: result.bank_tran_id || tranId,
-        paidAt: new Date(),
-      },
-    },
-    { new: true },
-  );
+  // Update the payment and its request in one transaction. This prevents
+  // two different SSLCommerz sessions from both being recorded as PAID
+  // for the same collection request.
+  const session = await Payment.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const currentPayment = await Payment.findById(payment._id).session(session);
+      if (!currentPayment) throw new ApiError(404, 'Payment not found');
 
-  // A repeated success/IPN callback is safe when the payment is already PAID.
-  if (!updatedPayment) {
-    const currentPayment = await Payment.findById(payment._id).select('status');
-    if (currentPayment?.status === 'PAID') return;
-    throw new ApiError(409, 'Payment is no longer pending');
+      // Repeated success/IPN callbacks for the same transaction are idempotent.
+      if (currentPayment.status === 'PAID') return;
+      if (currentPayment.status !== 'PENDING') {
+        throw new ApiError(409, 'Payment is no longer pending');
+      }
+
+      // Claim the request first. Only one payment transaction can move it
+      // from AWAITING_PAYMENT to PAID.
+      const updatedRequest = await WasteRequest.updateOne(
+        {
+          _id: currentPayment.request,
+          status: 'AWAITING_PAYMENT',
+          paymentStatus: { $ne: 'PAID' },
+        },
+        { $set: { status: 'PAID', paymentStatus: 'PAID' } },
+        { session },
+      );
+
+      if (updatedRequest.modifiedCount !== 1) {
+        throw new ApiError(409, 'This collection request has already been paid or is no longer awaiting payment');
+      }
+
+      currentPayment.status = 'PAID';
+      currentPayment.transactionId = result.bank_tran_id || tranId;
+      currentPayment.paidAt = new Date();
+      await currentPayment.save({ session });
+    });
+  } finally {
+    await session.endSession();
   }
-
-  await WasteRequest.updateOne(
-    { _id: updatedPayment.request, status: 'AWAITING_PAYMENT' },
-    { status: 'PAID', paymentStatus: 'PAID' },
-  );
 };
 
 const backToClient = (res: Response, result: string, tranId: unknown) => {
