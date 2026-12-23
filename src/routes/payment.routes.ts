@@ -129,13 +129,68 @@ router.post(
   }),
 );
 
-// Fail/cancel callbacks do not carry a verifiable validation ID. Do not
-// mutate payment or request state based on unauthenticated callback fields:
-// a forged callback could otherwise deny a legitimate payment. Pending
-// sessions are expired by the checkout flow after the 30-minute window.
+// Fail/cancel callbacks are not trusted on their own. Confirm the transaction
+// against SSLCommerz's merchant transaction query API before releasing a
+// pending session for retry.
+const confirmFailedTransaction = async (tranId: string) => {
+  const payment = await Payment.findOne({ sessionId: tranId, status: 'PENDING' });
+  if (!payment) return;
+
+  const query = new URLSearchParams({
+    tran_id: tranId,
+    ...credentials(),
+    v: '1',
+    format: 'json',
+  });
+  const response = await fetch(
+    `${baseUrl()}/validator/api/merchantTransIDvalidationAPI.php?${query}`,
+    { signal: AbortSignal.timeout(15000) },
+  );
+  if (!response.ok) throw new ApiError(502, 'SSLCommerz transaction query is unavailable');
+
+  const result = (await response.json()) as {
+    APIConnect?: string;
+    no_of_trans_found?: number | string;
+    element?: Array<Record<string, unknown>>;
+  };
+  const transaction = result.element?.find(
+    (item) => item.tran_id === tranId,
+  );
+  if (
+    result.APIConnect !== 'DONE' ||
+    !transaction ||
+    !['FAILED'].includes(String(transaction.status).toUpperCase()) ||
+    Math.abs(Number(transaction.amount) - payment.amount) > 0.01 ||
+    String(transaction.currency || '').toUpperCase() !== 'BDT'
+  ) return;
+
+  const session = await Payment.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const current = await Payment.findById(payment._id).session(session);
+      if (!current || current.status !== 'PENDING') return;
+      current.status = 'FAILED';
+      await current.save({ session });
+      await WasteRequest.updateOne(
+        { _id: current.request, status: 'AWAITING_PAYMENT', paymentStatus: 'PENDING' },
+        { $set: { paymentStatus: 'FAILED' } },
+        { session },
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
+};
+
 const redirectFromUnverifiedCallback = (result: 'failed' | 'cancelled') =>
   catchAsync(async (req, res) => {
     const tranId = z.string().min(1).parse(req.body?.tran_id);
+    try {
+      await confirmFailedTransaction(tranId);
+    } catch (error) {
+      // Keep the payment pending if the authoritative status cannot be checked.
+      console.error('Could not verify failed payment callback:', error);
+    }
     backToClient(res, result, tranId);
   });
 
