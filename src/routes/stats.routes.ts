@@ -25,7 +25,6 @@ router.get(
             monthly: [{ $group: { _id: month('$createdAt'), count: { $sum: 1 } } }, { $sort: { _id: 1 } }],
             categories: [
               { $unwind: '$items' },
-              { $match: { 'items.actualWeight': { $gt: 0 } } },
               { $group: { _id: '$items.categoryName', weight: { $sum: { $ifNull: ['$items.actualWeight', 0] } } } },
               { $sort: { weight: -1 } },
             ],
