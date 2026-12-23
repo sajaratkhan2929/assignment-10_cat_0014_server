@@ -192,7 +192,7 @@ router.post(
     }
 
     const tranId = `GL${Date.now()}${randomBytes(4).toString('hex')}`;
-    const callback = `${env.SERVER_URL.replace(/\\/$/, '')}/api/payments`;
+    const callback = `${env.SERVER_URL.replace(/\/$/, '')}/api/payments`;
 
     try {
       const response = await fetch(`${baseUrl()}/gwprocess/v4/api.php`, {
