@@ -279,6 +279,7 @@ router.patch(
       recyclableWeight: data.recyclableWeight,
       nonRecyclableWeight: data.nonRecyclableWeight,
       centerName: center?.name,
+      centerId: center?._id,
       processingNotes: data.notes,
       processingStatus: 'PROCESSED',
     });
