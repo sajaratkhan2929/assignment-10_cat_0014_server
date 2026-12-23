@@ -32,7 +32,7 @@ const confirmPayment = async (body: Record<string, string>) => {
   if (!payment) throw new ApiError(404, 'Payment not found');
 
   const query = new URLSearchParams({ val_id: valId, format: 'json', ...credentials() });
-  const response = await fetch(\`\${baseUrl()}/validator/api/validationserverAPI.php?\${query}\`, {
+  const response = await fetch(`${baseUrl()}/validator/api/validationserverAPI.php?${query}`, {
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) throw new ApiError(502, 'SSLCommerz validation service is unavailable');
