@@ -373,7 +373,7 @@ router.patch(
       { new: true },
     );
     if (!request) throw new ApiError(400, 'This request cannot be cancelled after collection starts');
-    const notifications: Array<{ user: unknown; message: string }> = [
+    const notifications = [
       { user: request.customer, message: `Your request ${request.requestNumber} was cancelled by the Admin.` },
     ];
     if (request.assignedOperator) {
