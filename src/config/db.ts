@@ -12,11 +12,12 @@ export const connectDB = async (): Promise<boolean> => {
   }
 
   try {
-    // Keep each Vercel function's pool small. Serverless instances scale
-    // horizontally, so the driver's default pool of 100 can overwhelm
-    // a small Atlas cluster when several instances start together.
+    // Vercel creates multiple serverless instances under concurrent traffic.
+    // Keep each instance's pool and parallel connection attempts small so a
+    // free/shared Atlas cluster is not overwhelmed during cold starts.
     const conn = await mongoose.connect(env.MONGODB_URI, {
-      maxPoolSize: 10,
+      maxPoolSize: 5,
+      maxConnecting: 2,
       minPoolSize: 0,
       maxIdleTimeMS: 10000,
       serverSelectionTimeoutMS: 10000,
