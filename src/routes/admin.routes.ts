@@ -38,7 +38,7 @@ router.post(
   }
 );
 
-router.get('/waste-categories', requireAuth, async (req, res) => {
+router.get('/waste-categories', requireAuth, requireRole('ADMIN'), async (req, res) => {
   try {
     const categories = await WasteCategory.find();
     res.json({ success: true, data: categories });
@@ -103,7 +103,7 @@ router.post(
   }
 );
 
-router.get('/service-areas', requireAuth, async (req, res) => {
+router.get('/service-areas', requireAuth, requireRole('ADMIN'), async (req, res) => {
   try {
     const areas = await ServiceArea.find();
     res.json({ success: true, data: areas });
