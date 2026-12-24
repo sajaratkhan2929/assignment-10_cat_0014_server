@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.js';
@@ -116,15 +116,101 @@ router.post(
   }),
 );
 
+const verifyIpnSignature = (body: Record<string, unknown>) => {
+  const verifyKey = typeof body.verify_key === 'string' ? body.verify_key : '';
+  const verifySign = typeof body.verify_sign === 'string' ? body.verify_sign : '';
+  const verifySignSha2 = typeof body.verify_sign_sha2 === 'string' ? body.verify_sign_sha2 : '';
+  if (!verifyKey || (!verifySign && !verifySignSha2)) return false;
+
+  const keys = verifyKey.split(',').map((key) => key.trim()).filter(Boolean);
+  if (
+    new Set(keys).size !== keys.length ||
+    !['status', 'tran_id', 'amount', 'currency_type', 'currency_amount', 'store_id'].every((key) =>
+      keys.includes(key),
+    )
+  ) return false;
+
+  const values: Record<string, string> = {};
+  for (const key of keys) {
+    if (typeof body[key] !== 'string') return false;
+    values[key] = body[key] as string;
+  }
+  values.store_passwd = createHash('md5')
+    .update(env.SSLCOMMERZ_STORE_PASSWORD || '')
+    .digest('hex');
+
+  const signedPayload = Object.keys(values)
+    .sort()
+    .map((key) => `${key}=${values[key]}`)
+    .join('&');
+
+  const matches = (provided: string, algorithm: 'md5' | 'sha256') => {
+    if (!/^[a-f\\d]+$/i.test(provided)) return false;
+    const expected = createHash(algorithm).update(signedPayload).digest();
+    const received = Buffer.from(provided, 'hex');
+    return received.length === expected.length && timingSafeEqual(received, expected);
+  };
+
+  return (
+    (verifySign ? matches(verifySign, 'md5') : false) ||
+    (verifySignSha2 ? matches(verifySignSha2, 'sha256') : false)
+  );
+};
+
+const markUnsuccessfulIpn = async (body: Record<string, unknown>) => {
+  const tranId = typeof body.tran_id === 'string' ? body.tran_id : '';
+  const status = typeof body.status === 'string' ? body.status.toUpperCase() : '';
+  if (!tranId || !['FAILED', 'CANCELLED', 'EXPIRED', 'UNATTEMPTED'].includes(status)) {
+    throw new ApiError(400, 'Unsupported SSLCommerz IPN status');
+  }
+  if (
+    !verifyIpnSignature(body) ||
+    body.store_id !== env.SSLCOMMERZ_STORE_ID ||
+    body.currency_type !== 'BDT' ||
+    !Number.isFinite(Number(body.currency_amount))
+  ) {
+    throw new ApiError(400, 'SSLCommerz IPN signature or payment details are invalid');
+  }
+
+  const payment = await Payment.findOne({ sessionId: tranId });
+  if (!payment || Math.abs(Number(body.currency_amount) - payment.amount) > 0.01) {
+    throw new ApiError(400, 'SSLCommerz IPN does not match a pending payment');
+  }
+
+  const session = await Payment.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const current = await Payment.findById(payment._id).session(session);
+      if (!current || current.status !== 'PENDING') return;
+
+      current.status = 'FAILED';
+      await current.save({ session });
+      await WasteRequest.updateOne(
+        { _id: current.request, status: 'AWAITING_PAYMENT', paymentStatus: 'PENDING' },
+        { $set: { paymentStatus: 'FAILED' } },
+        { session },
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
+};
+
 router.post(
   '/ipn',
   catchAsync(async (req, res) => {
-    // An IPN without both identifiers cannot be validated. Never acknowledge
-    // an incomplete notification as successfully processed.
-    if (!req.body?.val_id || !req.body?.tran_id) {
-      throw new ApiError(400, 'Missing SSLCommerz transaction validation details');
+    const body = req.body as Record<string, unknown>;
+    const status = typeof body?.status === 'string' ? body.status.toUpperCase() : '';
+
+    if (status === 'VALID') {
+      if (typeof body.val_id !== 'string' || typeof body.tran_id !== 'string') {
+        throw new ApiError(400, 'Missing SSLCommerz transaction validation details');
+      }
+      await confirmPayment(body as Record<string, string>);
+    } else {
+      await markUnsuccessfulIpn(body);
     }
-    await confirmPayment(req.body);
+
     res.json({ success: true });
   }),
 );
