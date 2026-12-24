@@ -119,8 +119,7 @@ router.post(
 const verifyIpnSignature = (body: Record<string, unknown>) => {
   const verifyKey = typeof body.verify_key === 'string' ? body.verify_key : '';
   const verifySign = typeof body.verify_sign === 'string' ? body.verify_sign : '';
-  const verifySignSha2 = typeof body.verify_sign_sha2 === 'string' ? body.verify_sign_sha2 : '';
-  if (!verifyKey || (!verifySign && !verifySignSha2)) return false;
+  if (!verifyKey || !/^[a-f0-9]{32}$/i.test(verifySign)) return false;
 
   const keys = verifyKey.split(',').map((key) => key.trim()).filter(Boolean);
   if (
@@ -143,18 +142,9 @@ const verifyIpnSignature = (body: Record<string, unknown>) => {
     .sort()
     .map((key) => `${key}=${values[key]}`)
     .join('&');
-
-  const matches = (provided: string, algorithm: 'md5' | 'sha256') => {
-    if (!/^[a-f\\d]+$/i.test(provided)) return false;
-    const expected = createHash(algorithm).update(signedPayload).digest();
-    const received = Buffer.from(provided, 'hex');
-    return received.length === expected.length && timingSafeEqual(received, expected);
-  };
-
-  return (
-    (verifySign ? matches(verifySign, 'md5') : false) ||
-    (verifySignSha2 ? matches(verifySignSha2, 'sha256') : false)
-  );
+  const expected = createHash('md5').update(signedPayload).digest();
+  const received = Buffer.from(verifySign, 'hex');
+  return received.length === expected.length && timingSafeEqual(received, expected);
 };
 
 const markUnsuccessfulIpn = async (body: Record<string, unknown>) => {
