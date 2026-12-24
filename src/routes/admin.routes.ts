@@ -11,10 +11,10 @@ const router = Router();
 // --- Waste Categories ---
 
 const wasteCategorySchema = z.object({
-  name: z.string().min(2),
-  description: z.string(),
+  name: z.string().trim().min(2),
+  description: z.string().trim().min(1),
   imageUrl: z.string().url(),
-  examples: z.array(z.string()),
+  examples: z.array(z.string().trim().min(1)).min(1),
   pricePerKg: z.number().nonnegative(),
   isActive: z.boolean().optional(),
 });
@@ -77,9 +77,9 @@ router.patch(
 
 const serviceAreaSchema = z.object({
   name: z.string().min(2),
-  city: z.string(),
-  district: z.string(),
-  description: z.string(),
+  city: z.string().trim().min(2),
+  district: z.string().trim().min(2),
+  description: z.string().trim().min(1),
   isActive: z.boolean().optional(),
 });
 
@@ -116,8 +116,8 @@ router.get('/service-areas', requireAuth, async (req, res) => {
 const recyclingCenterSchema = z.object({
   name: z.string().min(2),
   city: z.string(),
-  address: z.string(),
-  acceptedCategories: z.array(z.string()),
+  address: z.string().trim().min(3),
+  acceptedCategories: z.array(z.string().regex(/^[a-f\\d]{24}$/i, 'Invalid category ID')),
   isActive: z.boolean().optional(),
 });
 
@@ -153,7 +153,7 @@ router.get('/recycling-centers', requireAuth, requireRole('ADMIN', 'OPERATOR'), 
 router.patch('/recycling-centers/:id', requireAuth, requireRole('ADMIN'), async (req, res) => {
   try {
     const data = recyclingCenterSchema.partial().parse(req.body);
-    const center = await RecyclingCenter.findByIdAndUpdate(req.params.id, data, { new: true }).populate('acceptedCategories');
+    const center = await RecyclingCenter.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true }).populate('acceptedCategories');
     if (!center) return res.status(404).json({ success: false, message: 'Recycling center not found' });
     res.json({ success: true, message: 'Recycling center updated', data: center });
   } catch (error: any) {
@@ -163,7 +163,7 @@ router.patch('/recycling-centers/:id', requireAuth, requireRole('ADMIN'), async 
 
 router.patch('/service-areas/:id', requireAuth, requireRole('ADMIN'), async (req, res) => {
   try {
-    const area = await ServiceArea.findByIdAndUpdate(req.params.id, serviceAreaSchema.partial().parse(req.body), { new: true });
+    const area = await ServiceArea.findByIdAndUpdate(req.params.id, serviceAreaSchema.partial().parse(req.body), { new: true, runValidators: true });
     if (!area) return res.status(404).json({ success: false, message: 'Area not found' });
     res.json({ success: true, message: 'Area updated', data: area });
   } catch (error: any) {
