@@ -414,15 +414,11 @@ router.patch(
     const previousOperatorId = existing.assignedOperator ? String(existing.assignedOperator) : '';
     const isReassignment = Boolean(previousOperatorId && previousOperatorId !== operatorId);
 
-    const update: Record<string, unknown> = { status: 'APPROVED', assignedOperator: operatorId };
-    if (isReassignment) {
-      update.$unset = { confirmedDate: 1, confirmedTimeSlot: 1 };
-    }
     const request = await WasteRequest.findOneAndUpdate(
       { _id: id, status: { $in: BEFORE_COLLECTION } },
       isReassignment
         ? { $set: { status: 'APPROVED', assignedOperator: operatorId }, $unset: { confirmedDate: 1, confirmedTimeSlot: 1 } }
-        : { $set: update },
+        : { $set: { status: 'APPROVED', assignedOperator: operatorId } },
       { new: true },
     );
     if (!request) throw new ApiError(400, 'This request cannot be approved now');
