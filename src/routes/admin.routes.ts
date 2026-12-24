@@ -56,6 +56,7 @@ router.patch(
       const data = wasteCategorySchema.partial().parse(req.body);
       const category = await WasteCategory.findByIdAndUpdate(req.params.id, data, {
         new: true,
+        runValidators: true,
       });
       if (!category) {
         return res
