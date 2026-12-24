@@ -140,7 +140,7 @@ router.post(
   }
 );
 
-router.get('/recycling-centers', requireAuth, async (req, res) => {
+router.get('/recycling-centers', requireAuth, requireRole('ADMIN', 'OPERATOR'), async (req, res) => {
   try {
     const centers = await RecyclingCenter.find().populate('acceptedCategories');
     res.json({ success: true, data: centers });
