@@ -137,7 +137,7 @@ router.patch(
   catchAsync(async (req, res) => {
     const id = objectId.parse(req.params.id);
     const data = z
-      .object({ confirmedDate: z.coerce.date(), confirmedTimeSlot: z.string().min(1) })
+      .object({ confirmedDate: z.coerce.date(), confirmedTimeSlot: z.enum(['9 AM - 12 PM', '12 PM - 3 PM', '3 PM - 6 PM']) })
       .parse(req.body);
     if (data.confirmedDate.toISOString().slice(0, 10) < new Date().toISOString().slice(0, 10)) {
       throw new ApiError(400, 'Pickup date cannot be in the past');
