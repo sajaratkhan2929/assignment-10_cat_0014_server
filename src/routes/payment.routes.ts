@@ -161,20 +161,13 @@ const confirmFailedTransaction = async (tranId: string) => {
   const transactionCurrency = String(
     transaction?.currency_type ?? transaction?.currency ?? '',
   ).toUpperCase();
-  const unsuccessfulStatuses = [
-    'FAILED',
-    'CANCELLED',
-    'CANCELED',
-    'EXPIRED',
-    'UNATTEMPTED',
-  ];
 
   if (
     result.APIConnect !== 'DONE' ||
     Number(result.no_of_trans_found) < 1 ||
     !transaction ||
     transaction.tran_id !== tranId ||
-    !unsuccessfulStatuses.includes(transactionStatus) ||
+    transactionStatus !== 'FAILED' ||
     !Number.isFinite(transactionAmount) ||
     Math.abs(transactionAmount - payment.amount) > 0.01 ||
     transactionCurrency !== 'BDT'
