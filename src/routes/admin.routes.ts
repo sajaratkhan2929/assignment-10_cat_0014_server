@@ -118,7 +118,7 @@ const recyclingCenterSchema = z.object({
   name: z.string().min(2),
   city: z.string(),
   address: z.string().trim().min(3),
-  acceptedCategories: z.array(z.string().regex(/^[a-f\\d]{24}$/i, 'Invalid category ID')),
+  acceptedCategories: z.array(z.string().regex(/^[a-f0-9]{24}$/i, 'Invalid category ID')).min(1),
   isActive: z.boolean().optional(),
 });
 
