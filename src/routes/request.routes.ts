@@ -367,25 +367,30 @@ router.patch(
   requireRole('ADMIN'),
   catchAsync(async (req, res) => {
     const id = objectId.parse(req.params.id);
+    const existing = await WasteRequest.findOne({ _id: id, status: { $in: ['REQUESTED', 'APPROVED', 'SCHEDULED'] } });
+    if (!existing) throw new ApiError(400, 'This request cannot be cancelled after collection starts');
+
     const request = await WasteRequest.findOneAndUpdate(
       { _id: id, status: { $in: ['REQUESTED', 'APPROVED', 'SCHEDULED'] } },
-      { $set: { status: 'CANCELLED' } },
+      { $set: { status: 'CANCELLED' }, $unset: { assignedOperator: 1, confirmedDate: 1, confirmedTimeSlot: 1 } },
       { new: true },
     );
     if (!request) throw new ApiError(400, 'This request cannot be cancelled after collection starts');
+
     const notifications = [
       { user: request.customer, message: `Your request ${request.requestNumber} was cancelled by the Admin.` },
     ];
-    if (request.assignedOperator) {
+    if (existing.assignedOperator) {
       notifications.push({
-        user: request.assignedOperator,
-        message: `Request ${request.requestNumber} was cancelled by the Admin.`,
+        user: existing.assignedOperator,
+        message: `Request ${request.requestNumber} was cancelled by the Admin and removed from your assignments.`,
       });
     }
     await Notification.insertMany(notifications);
     res.json({ success: true, message: 'Request cancelled', data: request });
   }),
 );
+
 // Admin can only change a request before collection starts
 const BEFORE_COLLECTION = ['REQUESTED', 'APPROVED', 'SCHEDULED'];
 
@@ -404,17 +409,41 @@ router.patch(
       .findOne({ _id: new ObjectId(operatorId), role: 'OPERATOR', isActive: { $ne: false } });
     if (!operator) throw new ApiError(400, 'Please choose an active Operator');
 
+    const existing = await WasteRequest.findOne({ _id: id, status: { $in: BEFORE_COLLECTION } });
+    if (!existing) throw new ApiError(400, 'This request cannot be approved now');
+    const previousOperatorId = existing.assignedOperator ? String(existing.assignedOperator) : '';
+    const isReassignment = Boolean(previousOperatorId && previousOperatorId !== operatorId);
+
+    const update: Record<string, unknown> = { status: 'APPROVED', assignedOperator: operatorId };
+    if (isReassignment) {
+      update.$unset = { confirmedDate: 1, confirmedTimeSlot: 1 };
+    }
     const request = await WasteRequest.findOneAndUpdate(
       { _id: id, status: { $in: BEFORE_COLLECTION } },
-      { status: 'APPROVED', assignedOperator: operatorId },
+      isReassignment
+        ? { $set: { status: 'APPROVED', assignedOperator: operatorId }, $unset: { confirmedDate: 1, confirmedTimeSlot: 1 } }
+        : { $set: update },
       { new: true },
     );
     if (!request) throw new ApiError(400, 'This request cannot be approved now');
-    await Notification.insertMany([
-      { user: request.customer, message: `Your request ${request.requestNumber} was approved` },
-      { user: operatorId, message: `You were assigned request ${request.requestNumber}` },
-    ]);
-    res.json({ success: true, message: 'Request approved', data: request });
+
+    const notifications = [
+      {
+        user: request.customer,
+        message: isReassignment
+          ? `The Operator for your request ${request.requestNumber} has been changed.`
+          : `Your request ${request.requestNumber} was approved.`,
+      },
+      { user: operatorId, message: `You were assigned request ${request.requestNumber}.` },
+    ];
+    if (isReassignment) {
+      notifications.push({
+        user: existing.assignedOperator!,
+        message: `Request ${request.requestNumber} was reassigned to another Operator and removed from your assignments.`,
+      });
+    }
+    await Notification.insertMany(notifications);
+    res.json({ success: true, message: isReassignment ? 'Operator reassigned' : 'Request approved', data: request });
   }),
 );
 
@@ -425,13 +454,28 @@ router.patch(
   catchAsync(async (req, res) => {
     const id = objectId.parse(req.params.id);
     const { reason } = z.object({ reason: z.string().trim().min(3) }).parse(req.body);
+    const existing = await WasteRequest.findOne({ _id: id, status: { $in: BEFORE_COLLECTION } });
+    if (!existing) throw new ApiError(400, 'This request cannot be rejected now');
     const request = await WasteRequest.findOneAndUpdate(
       { _id: id, status: { $in: BEFORE_COLLECTION } },
-      { status: 'REJECTED', rejectionReason: reason },
+      {
+        $set: { status: 'REJECTED', rejectionReason: reason },
+        $unset: { assignedOperator: 1, confirmedDate: 1, confirmedTimeSlot: 1 },
+      },
       { new: true },
     );
     if (!request) throw new ApiError(400, 'This request cannot be rejected now');
-    await Notification.create({ user: request.customer, message: `Your request ${request.requestNumber} was rejected: ${reason}` });
+
+    const notifications = [
+      { user: request.customer, message: `Your request ${request.requestNumber} was rejected: ${reason}` },
+    ];
+    if (existing.assignedOperator) {
+      notifications.push({
+        user: existing.assignedOperator,
+        message: `Request ${request.requestNumber} was rejected and removed from your assignments.`,
+      });
+    }
+    await Notification.insertMany(notifications);
     res.json({ success: true, message: 'Request rejected', data: request });
   }),
 );
