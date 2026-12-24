@@ -29,7 +29,7 @@ const createSchema = z.object({
   pickupAddress: z.string().trim().min(5),
   serviceArea: objectId,
   preferredDate: z.coerce.date(),
-  timeSlot: z.string().min(1),
+  timeSlot: z.enum(['9 AM - 12 PM', '12 PM - 3 PM', '3 PM - 6 PM']),
   instructions: z.string().max(500).optional(),
 });
 
