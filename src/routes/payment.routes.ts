@@ -157,13 +157,27 @@ const confirmFailedTransaction = async (tranId: string) => {
     (item) => item.tran_id === tranId,
   );
   const transactionAmount = Number(transaction?.amount);
+  const transactionStatus = String(transaction?.status ?? '').toUpperCase();
+  const transactionCurrency = String(
+    transaction?.currency_type ?? transaction?.currency ?? '',
+  ).toUpperCase();
+  const unsuccessfulStatuses = [
+    'FAILED',
+    'CANCELLED',
+    'CANCELED',
+    'EXPIRED',
+    'UNATTEMPTED',
+  ];
+
   if (
     result.APIConnect !== 'DONE' ||
+    Number(result.no_of_trans_found) < 1 ||
     !transaction ||
-    !['FAILED'].includes(String(transaction.status).toUpperCase()) ||
+    transaction.tran_id !== tranId ||
+    !unsuccessfulStatuses.includes(transactionStatus) ||
     !Number.isFinite(transactionAmount) ||
     Math.abs(transactionAmount - payment.amount) > 0.01 ||
-    String(transaction.currency || '').toUpperCase() !== 'BDT'
+    transactionCurrency !== 'BDT'
   ) return;
 
   const session = await Payment.startSession();
