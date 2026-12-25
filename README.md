@@ -84,7 +84,7 @@ Create a `.env` file in the server project root using `.env.example` as a templa
 | `ADMIN_PASSWORD` | Initial Admin password for the seed script |
 | `ADMIN_PHONE` | Initial Admin phone number for the seed script |
 | `IMGBB_API_KEY` | ImgBB image upload API key |
-| `GEMINI_API_KEY` | Gemini API key |
+| `GEMINI_API_KEY` | Primary Gemini AI provider API key |\n| `GROQ_API_KEY` | Optional Groq API key used as an AI fallback |\n| `GROQ_MODEL` | Optional Groq model identifier (defaults to `openai/gpt-oss-20b` in the example) |
 | `SSLCOMMERZ_STORE_ID` | SSLCommerz store ID |
 | `SSLCOMMERZ_STORE_PASSWORD` | SSLCommerz store password |
 | `SSLCOMMERZ_IS_LIVE` | Set to `false` for sandbox testing |
@@ -117,7 +117,7 @@ Image uploads are handled through ImgBB using the `IMGBB_API_KEY` environment va
 
 ## AI assistant
 
-The AI waste management assistant is served by the backend using the Gemini API. Configure `GEMINI_API_KEY` on the server; do not expose it in the frontend.
+The AI waste management assistant uses Google Gemini as its primary provider and can fall back to Groq when configured. Set `GEMINI_API_KEY` on the server, and optionally set `GROQ_API_KEY` and `GROQ_MODEL` for the fallback provider. Do not expose provider keys in the frontend.
 
 ## Demo accounts
 
