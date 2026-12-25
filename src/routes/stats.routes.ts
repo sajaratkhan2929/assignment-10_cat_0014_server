@@ -99,10 +99,19 @@ router.get(
             ],
             centers: [
               { $unwind: '$items' },
-              { $match: { 'items.centerName': { $exists: true, $ne: '' } } },
+              {
+                $match: {
+                  $or: [
+                    { 'items.centerId': { $exists: true, $ne: null } },
+                    { 'items.centerName': { $exists: true, $ne: '' } },
+                  ],
+                },
+              },
               {
                 $group: {
-                  _id: '$items.centerName',
+                  // Use the stable center ID so renaming a center does not split its history.
+                  _id: { $ifNull: ['$items.centerId', '$items.centerName'] },
+                  centerName: { $last: '$items.centerName' },
                   requestIds: { $addToSet: '$_id' },
                   categoriesProcessed: { $sum: 1 },
                   collectedWeight: { $sum: { $ifNull: ['$items.actualWeight', 0] } },
@@ -111,8 +120,23 @@ router.get(
                 },
               },
               {
+                $lookup: {
+                  from: 'recyclingcenters',
+                  localField: '_id',
+                  foreignField: '_id',
+                  as: 'center',
+                },
+              },
+              {
+                $addFields: {
+                  centerName: {
+                    $ifNull: [{ $arrayElemAt: ['$center.name', 0] }, '$centerName'],
+                  },
+                },
+              },
+              {
                 $project: {
-                  _id: 1,
+                  _id: '$centerName',
                   requests: { $size: '$requestIds' },
                   categoriesProcessed: 1,
                   collectedWeight: 1,
