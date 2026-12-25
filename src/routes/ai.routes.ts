@@ -21,7 +21,8 @@ router.post(
   catchAsync(async (req, res) => {
     const { messages } = chatSchema.parse(req.body);
     const key = process.env.GEMINI_API_KEY;
-    if (!key) throw new ApiError(500, 'The AI assistant is not set up yet');
+    const groqKey = process.env.GROQ_API_KEY;
+    if (!key && !groqKey) throw new ApiError(500, 'The AI assistant is not set up yet');
 
     const [categories, areas] = await Promise.all([
       WasteCategory.find({ isActive: true }).select('name description'),
@@ -64,7 +65,8 @@ router.post(
       { model: fallbackModel, timeoutMs: 8_000 },
     ];
 
-    for (const [index, attempt] of geminiAttempts.entries()) {
+    if (key) {
+      for (const [index, attempt] of geminiAttempts.entries()) {
       try {
         const response = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${attempt.model}:generateContent`,
@@ -98,8 +100,9 @@ router.post(
       }
     }
 
+    }
+
     // Groq uses an independent OpenAI-compatible API and is only called when configured.
-    const groqKey = process.env.GROQ_API_KEY;
     if (!reply && groqKey) {
       const groqModel = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
       try {
