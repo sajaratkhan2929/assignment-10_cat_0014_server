@@ -71,7 +71,7 @@ const findLiveUser = async (userId: string): Promise<AuthenticatedUser | null> =
     id: (typeof doc.id === 'string' && doc.id) || String(doc._id),
     email: String(doc.email ?? ''),
     name: String(doc.name ?? ''),
-    role: (doc.role as UserRole) || 'CUSTOMER',
+    role: String(doc.role ?? 'CUSTOMER').toUpperCase() as UserRole,
     phone: String(doc.phone ?? ''),
     address: String(doc.address ?? ''),
     image: typeof doc.image === 'string' ? doc.image : null,
@@ -125,7 +125,7 @@ export const requireRole = (...allowedRoles: UserRole[]) => {
       return next(new ApiError(401, 'Authentication required.'));
     }
 
-    if (!allowedRoles.includes(req.user.role)) {
+    if (!allowedRoles.some((role) => role === String(req.user!.role).toUpperCase())) {
       return next(
         new ApiError(403, 'Access denied. You do not have permission to perform this action.'),
       );
