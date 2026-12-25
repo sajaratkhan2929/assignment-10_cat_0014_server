@@ -243,7 +243,7 @@ const confirmFailedTransaction = async (tranId: string) => {
     Number(result.no_of_trans_found) < 1 ||
     !transaction ||
     transaction.tran_id !== tranId ||
-    transactionStatus !== 'FAILED' ||
+    !['FAILED', 'CANCELLED', 'EXPIRED', 'UNATTEMPTED'].includes(transactionStatus) ||
     !Number.isFinite(transactionAmount) ||
     Math.abs(transactionAmount - payment.amount) > 0.01 ||
     transactionCurrency !== 'BDT'
