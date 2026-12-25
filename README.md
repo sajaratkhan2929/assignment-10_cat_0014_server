@@ -84,7 +84,9 @@ Create a `.env` file in the server project root using `.env.example` as a templa
 | `ADMIN_PASSWORD` | Initial Admin password for the seed script |
 | `ADMIN_PHONE` | Initial Admin phone number for the seed script |
 | `IMGBB_API_KEY` | ImgBB image upload API key |
-| `GEMINI_API_KEY` | Primary Gemini AI provider API key |\n| `GROQ_API_KEY` | Optional Groq API key used as an AI fallback |\n| `GROQ_MODEL` | Optional Groq model identifier (defaults to `openai/gpt-oss-20b` in the example) |
+| `GEMINI_API_KEY` | Primary Gemini AI provider API key |
+| `GROQ_API_KEY` | Optional Groq API key used as an AI fallback |
+| `GROQ_MODEL` | Optional Groq model identifier (defaults to `openai/gpt-oss-20b` in the example) |
 | `SSLCOMMERZ_STORE_ID` | SSLCommerz store ID |
 | `SSLCOMMERZ_STORE_PASSWORD` | SSLCommerz store password |
 | `SSLCOMMERZ_IS_LIVE` | Set to `false` for sandbox testing |
